@@ -130,7 +130,7 @@ test "resize shift-key dispatch" {
 test "the resize footer hint tracks the state" {
     const e = h.Env.init();
     defer e.deinit();
-    const flow: []const model.Step = &.{.{ .key = "partitions", .title = "", .kind = .partition }};
+    const flow: []const model.Step = &.{.{ .key = "partitions", .title = "", .id = .partitions }};
     var active = resize_test.carveModel(0);
     active.flow = flow;
     active.idx = 0;
@@ -172,12 +172,13 @@ test "review copy for a void ESP" {
     var m = reviewModel();
     m.esp_kind = "void";
     m.existing_boot = "none";
-    const body = views.reviewBody(&m, 100);
+    const body = h.reviewScreen(&m);
     try h.expectContains(body, "alongside (keep existing OS)");
     try t.expect(!h.contains(body, "ERASING"));
     try h.expectContains(body, "shared existing ESP");
-    try t.expect(!h.contains(body, "entry in the boot menu"));
-    try h.expectContains(body, "firmware menu only");
+    try t.expect(!h.contains(body, "+ Void (exist"));
+    // The card cuts this note at 72 columns, before "menu only".
+    try h.expectContains(body, "existing system stays available through the firmware");
     try t.expect(!h.contains(body, "reclaim"));
 }
 
@@ -188,9 +189,10 @@ test "review copy for a linux ESP with a boot entry" {
     var m = reviewModel();
     m.esp_kind = "linux";
     m.existing_boot = "/EFI/systemd/systemd-bootx64.efi";
-    const body = views.reviewBody(&m, 100);
-    try h.expectContains(body, "Linux (existing)");
-    try t.expect(!h.contains(body, "firmware menu only"));
+    const body = h.reviewScreen(&m);
+    // The card cuts the line at 72 columns, inside "(existing)".
+    try h.expectContains(body, "backed up first) + Linux (exist");
+    try t.expect(!h.contains(body, "through the firmware"));
 }
 
 test "review copy for a dedicated ESP" {
@@ -200,7 +202,7 @@ test "review copy for a dedicated ESP" {
     m.esp_kind = "windows";
     m.existing_boot = "/EFI/Microsoft/Boot/bootmgfw.efi";
     m.esp_free_kib = 6144;
-    const body = views.reviewBody(&m, 100);
+    const body = h.reviewScreen(&m);
     try h.expectContains(body, "dedicated Void ESP");
     try h.expectContains(body, "existing Windows ESP is untouched");
     try t.expect(!h.contains(body, "backed up first"));
@@ -215,7 +217,7 @@ test "review reclaim wording" {
     m.existing_boot = "/EFI/Microsoft/Boot/bootmgfw.efi";
     m.reclaim = &.{.{ .dev = "previous Void", .size = 8 }};
     m.reclaim_g = 8;
-    const body = views.reviewBody(&m, 100);
+    const body = h.reviewScreen(&m);
     try t.expect(!h.contains(body, "ERASING"));
     try h.expectContains(body, "reclaiming 1 leftover partition(s) (8G) from a failed prior install");
     try t.expect(!h.contains(body, "your other OS is untouched"));
@@ -230,9 +232,9 @@ test "review shows no ERASING for alongside" {
     m.existing = &.{ .{ .dev = "p1" }, .{ .dev = "p2" } };
     m.reclaim = &.{.{ .dev = "previous Void", .size = 8 }};
     m.reclaim_g = 8;
-    try t.expect(!h.contains(views.reviewBody(&m, 100), "ERASING"));
+    try t.expect(!h.contains(h.reviewScreen(&m), "ERASING"));
     m.picks.put("disk", "whole");
-    try h.expectContains(views.reviewBody(&m, 100), "ERASING");
+    try h.expectContains(h.reviewScreen(&m), "ERASING");
 }
 
 // A disk with more than one ESP shows the multi-ESP note naming the shared kind.
@@ -243,9 +245,9 @@ test "review copy for several ESPs" {
     m.esp_kind = "windows";
     m.existing_boot = "/EFI/Microsoft/Boot/bootmgfw.efi";
     m.esp_count = 2;
-    const body = views.reviewBody(&m, 100);
+    const body = h.reviewScreen(&m);
     try h.expectContains(body, "2 EFI partitions found");
     try h.expectContains(body, "shares the windows ESP");
     m.esp_count = 1;
-    try t.expect(!h.contains(views.reviewBody(&m, 100), "EFI partitions found"));
+    try t.expect(!h.contains(h.reviewScreen(&m), "EFI partitions found"));
 }

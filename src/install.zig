@@ -11,6 +11,7 @@ const model = @import("model.zig");
 const custom = @import("custom.zig");
 const fonts = @import("fonts.zig");
 const layout = @import("layout.zig");
+const review = @import("screens/review.zig");
 const Model = model.Model;
 
 const eql = std.mem.eql;
@@ -32,11 +33,11 @@ pub fn installEnvChecked(m: *const Model) Env {
         l.* = x.layout;
         v.* = x.variant;
     }
-    const timezone = switch (lists.normalizeTimezone(def(m.picks.get("timezone"), model.default_timezone))) {
+    const timezone = switch (lists.normalizeTimezone(def(m.picks.get(model.pickKey(.timezone)), model.default_timezone))) {
         .ok => |v| v,
         .err => |e| return .{ .err = app.print("time zone: {s}", .{e}) },
     };
-    const strategy = m.picks.get("disk");
+    const strategy = m.picks.get(model.pickKey(.disk));
     var env: std.ArrayList([]const u8) = .empty;
     const put = struct {
         fn f(list: *std.ArrayList([]const u8), key: []const u8, value: []const u8) void {
@@ -48,15 +49,15 @@ pub fn installEnvChecked(m: *const Model) Env {
     // No default for the strategy: an empty value must reach the backend so it
     // fails closed. Defaulting to "whole" would be a silent wipe path.
     put(&env, "VOID_STRATEGY", strategy);
-    put(&env, "VOID_HOSTNAME", def(m.picks.get("hostname"), model.default_hostname));
+    put(&env, "VOID_HOSTNAME", def(m.picks.get(model.pickKey(.hostname)), model.default_hostname));
     put(&env, "VOID_USERNAME", def(m.picks.get("username"), model.default_hostname));
     put(&env, "VOID_PASSWORD_HASH", m.pw_hash);
-    put(&env, "VOID_KEYMAP", def(m.picks.get("keyboard"), model.default_keymap));
+    put(&env, "VOID_KEYMAP", def(m.picks.get(model.pickKey(.keyboard)), model.default_keymap));
     put(&env, "VOID_XKB_LAYOUT", std.mem.join(app.arena, ",", layouts) catch app.oom());
     put(&env, "VOID_XKB_VARIANT", std.mem.join(app.arena, ",", variants) catch app.oom());
     put(&env, "VOID_XKB_OPTIONS", m.xkbOptions());
-    put(&env, "VOID_LOCALE", def(m.picks.get("locale"), model.default_locale));
-    put(&env, "VOID_EXTRA_LOCALES", std.mem.join(app.arena, " ", m.picks.extras("locale")) catch app.oom());
+    put(&env, "VOID_LOCALE", def(m.picks.get(model.pickKey(.locale)), model.default_locale));
+    put(&env, "VOID_EXTRA_LOCALES", std.mem.join(app.arena, " ", m.picks.extras(model.pickKey(.locale))) catch app.oom());
     env.appendSlice(app.arena, fonts.fontsEnv(m)) catch app.oom();
     put(&env, "VOID_LANG", i18n.lang());
     put(&env, "VOID_TIMEZONE", timezone);
@@ -67,7 +68,7 @@ pub fn installEnvChecked(m: *const Model) Env {
     } else {
         put(&env, "VOID_ONLINE", "1");
     }
-    if (eql(u8, m.picks.get("encryption"), "LUKS")) {
+    if (eql(u8, m.picks.get(model.pickKey(.encryption)), "LUKS")) {
         put(&env, "VOID_ENCRYPT", "1");
         put(&env, "VOID_LUKS_PASSPHRASE", m.luks_pass);
     }
@@ -90,14 +91,14 @@ pub fn installEnvChecked(m: *const Model) Env {
             put(&env, "VOID_REGION_END", app.print("{d}", .{m.region_end}));
         }
     }
-    // The typed "ERASE" (wipe_stage 2) authorizes one destructive step, by
+    // The typed "ERASE" authorizes one destructive step, by
     // strategy: never emit both tokens. A disk that was blank at Review needed no
     // ack, but a failed attempt that reached partitioning left its own debris
     // there, so the retry may wipe it. A preflight failure earns no token.
-    if (m.wipe_stage != 2 and m.retried and m.partitioned and eql(u8, strategy, "whole") and m.existing.len == 0) {
+    if (!review.eraseTyped(m) and m.retried and m.partitioned and eql(u8, strategy, "whole") and m.existing.len == 0) {
         put(&env, "VOID_WIPE_CONFIRMED", "1");
     }
-    if (m.wipe_stage == 2) {
+    if (review.eraseTyped(m)) {
         if (eql(u8, strategy, "whole") or eql(u8, strategy, "custom")) {
             put(&env, "VOID_WIPE_CONFIRMED", "1");
         } else if (eql(u8, strategy, "alongside")) {

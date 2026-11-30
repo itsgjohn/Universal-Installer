@@ -35,7 +35,7 @@ fn kept(st: fonts.State, family: []const u8) bool {
 }
 
 fn cursorKey(m: *const Model) []const u8 {
-    return (m.pick.current() orelse return "").key;
+    return (m.screens.fonts.pick.current() orelse return "").key;
 }
 
 test "the catalog parses" {
@@ -97,14 +97,14 @@ test "the list: group headers never hold the cursor" {
     const e = h.Env.init();
     defer e.deinit();
     var m = atFonts(&.{});
-    try t.expect(m.pick.items[0].header);
+    try t.expect(m.screens.fonts.pick.items[0].header);
     try t.expectEqualStrings("Noto Sans", cursorKey(&m));
     press(&m, &.{"up"});
     try t.expectEqualStrings("Noto Sans", cursorKey(&m));
     press(&m, &.{"G"});
     try t.expectEqualStrings("Font Awesome 6 Free", cursorKey(&m));
     // Up from the first serif skips the Serif header.
-    m.pick.moveTo("Noto Serif");
+    m.screens.fonts.pick.moveTo("Noto Serif");
     press(&m, &.{"up"});
     try t.expectEqualStrings("Carlito", cursorKey(&m));
     press(&m, &.{ "down", "g" });
@@ -122,7 +122,7 @@ test "tab keeps, a default stays kept, s/r/m set defaults by kind" {
     try t.expect(kept(m.fonts, "Noto Sans"));
     try h.expectContains(m.fonts.msg, "always kept");
 
-    m.pick.moveTo("Inter");
+    m.screens.fonts.pick.moveTo("Inter");
     press(&m, &.{"space"});
     try t.expect(kept(m.fonts, "Inter"));
     try t.expectEqualStrings("", m.fonts.msg);
@@ -137,10 +137,10 @@ test "tab keeps, a default stays kept, s/r/m set defaults by kind" {
     try t.expect(kept(m.fonts, "Noto Sans")); // the old default stays ticked
 
     // A CJK sans may be the sans default; the mono key wants a mono font.
-    m.pick.moveTo("Noto Sans CJK KR");
+    m.screens.fonts.pick.moveTo("Noto Sans CJK KR");
     press(&m, &.{"m"});
     try t.expectEqualStrings("Noto Sans Mono", m.fonts.mono);
-    m.pick.moveTo("Hack");
+    m.screens.fonts.pick.moveTo("Hack");
     press(&m, &.{"m"});
     try t.expectEqualStrings("Hack", m.fonts.mono);
 
@@ -156,7 +156,7 @@ test "tab keeps, a default stays kept, s/r/m set defaults by kind" {
     // Back on the step, everything is as left.
     m.back();
     try t.expectEqualStrings("fonts", m.cur().key);
-    try t.expect(m.pick.isKept("Hack") and m.pick.isKept("Inter"));
+    try t.expect(m.screens.fonts.pick.isKept("Hack") and m.screens.fonts.pick.isKept("Inter"));
     try t.expectEqualStrings("Hack", m.fonts.mono);
 }
 
@@ -165,15 +165,15 @@ test "search finds fonts, not headers; enter ends it on the match" {
     defer e.deinit();
     var m = atFonts(&.{});
     press(&m, &.{ "/", "s", "e", "r", "i", "f" });
-    for (m.pick.matches.items) |i| try t.expect(!m.pick.items[i].header);
-    try t.expect(m.pick.matches.items.len > 0);
+    for (m.screens.fonts.pick.matches.items) |i| try t.expect(!m.screens.fonts.pick.items[i].header);
+    try t.expect(m.screens.fonts.pick.matches.items.len > 0);
     press(&m, &.{"r"}); // typed, not the serif default key
-    try t.expectEqualStrings("serifr", m.pick.query);
+    try t.expectEqualStrings("serifr", m.screens.fonts.pick.query);
     press(&m, &.{ "backspace", "tab" }); // tab still ticks while searching
     const found = cursorKey(&m);
     press(&m, &.{"enter"});
     try t.expectEqualStrings("fonts", m.cur().key);
-    try t.expect(!m.pick.searching);
+    try t.expect(!m.screens.fonts.pick.searching);
     try t.expectEqualStrings(found, cursorKey(&m));
     try t.expect(kept(m.fonts, found));
 }
@@ -233,13 +233,14 @@ test "review lists layouts with the switch key, languages and fonts" {
     m.picks.putSel("keyboard", .{ .main = "de", .extras = &.{"us"} });
     m.picks.putSel("locale", .{ .main = "de_DE.UTF-8", .extras = &.{"fr_FR.UTF-8"} });
     m.flow = model.steps();
-    const body = h.stripSgr(views.reviewBody(&m, 100));
-    try h.expectContains(body, "keyboard   de + us\n");
-    try h.expectContains(body, "switch key Caps Lock\n");
+    const body = h.reviewScreen(&m);
+    // Rows are padded to the card, so trailing spaces end the value.
+    try h.expectContains(body, "keyboard   de + us   ");
+    try h.expectContains(body, "switch key Caps Lock   ");
     try h.expectContains(body, "de_DE.UTF-8 + fr_FR.UTF-8 · others removed");
     try h.expectContains(body, "Noto Sans · Noto Serif · Noto Sans Mono · 4 kept");
     m.picks.putSel("keyboard", .{ .main = "de" });
-    try h.expectContains(h.stripSgr(views.reviewBody(&m, 100)), "keyboard   de\n");
+    try h.expectContains(h.reviewScreen(&m), "keyboard   de   ");
 }
 
 test "the kind warning outlives the frame it was written in" {
@@ -249,7 +250,7 @@ test "the kind warning outlives the frame it was written in" {
     app.runner = noTools;
     defer app.runner = real;
     var m = atFonts(&.{});
-    m.pick.moveTo("Inter");
+    m.screens.fonts.pick.moveTo("Inter");
     const frame_alloc = ui.fa;
     defer ui.fa = frame_alloc;
     var buf: [64 * 1024]u8 = undefined;

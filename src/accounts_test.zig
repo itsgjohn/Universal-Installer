@@ -110,32 +110,27 @@ test "the administrator step commits a hash" {
     app.paths.runtime_dir = e.dir;
     const pw = "void-install-backend-pw";
 
-    var m: h.Model = .{ .state = .wizard, .flow = model.steps() };
-    m.idx = model.flowIndex(m.flow, "administrator").?;
+    var m: h.Model = .{ .state = .wizard, .flow = model.steps(), .w = 112, .h = 42 };
+    h.atStep(&m, "administrator");
     m.loadStep();
-    const type_ = struct {
-        fn f(mm: *h.Model, s: []const u8) void {
-            for (0..s.len) |i| accounts.adminAccountKey(mm, s[i .. i + 1]);
-        }
-    }.f;
 
-    accounts.adminAccountKey(&m, "enter"); // default username
-    accounts.adminAccountKey(&m, "enter"); // optional full name
-    type_(&m, pw);
-    accounts.adminAccountKey(&m, "enter");
+    _ = h.drive(&m, &.{ "enter", "enter" }); // default username, no full name
+    _ = h.typeText(&m, pw);
+    _ = h.drive(&m, &.{"enter"});
     try t.expectEqual(3, m.accounts.admin_field);
-    type_(&m, pw ++ "x");
-    accounts.adminAccountKey(&m, "enter");
+    _ = h.typeText(&m, pw ++ "x");
+    const mismatch = h.drive(&m, &.{"enter"});
     // A mismatch re-prompts with an error and no hash.
     try t.expectEqual(2, m.accounts.admin_field);
     try t.expectEqualStrings("", m.pw_hash);
+    try h.expectContains(mismatch, m.accounts.admin_err);
     try t.expect(m.accounts.admin_err.len > 0);
 
     const at = m.idx;
-    type_(&m, pw);
-    accounts.adminAccountKey(&m, "enter");
-    type_(&m, pw);
-    accounts.adminAccountKey(&m, "enter");
+    _ = h.typeText(&m, pw);
+    _ = h.drive(&m, &.{"enter"});
+    _ = h.typeText(&m, pw);
+    _ = h.drive(&m, &.{"enter"});
     try t.expectEqualStrings("", m.accounts.admin_err);
     try t.expectEqualStrings("you", m.picks.get("username"));
     try t.expectEqualStrings("set", m.picks.get("password"));

@@ -12,12 +12,8 @@ const banner = @import("banner.zig");
 const accounts = @import("accounts.zig");
 const install = @import("install.zig");
 const model = @import("model.zig");
-const hardware = @import("hardware.zig");
-const net = @import("net.zig");
-const custom = @import("custom.zig");
-const fonts = @import("fonts.zig");
 const layout = @import("layout.zig");
-const part_view = @import("part_view.zig");
+const screen = @import("screen.zig");
 const Model = model.Model;
 
 const eql = std.mem.eql;
@@ -202,11 +198,11 @@ fn frameLines(s: []const u8, h: i64) []const []const u8 {
 /// Whether the body ends in Yes/No buttons, which decides which end of an
 /// over-tall card survives clamping.
 pub fn onConfirmScreen(m: *const Model) bool {
-    return m.idx < m.flow.len and m.flow[m.idx].kind == .confirm;
+    return m.idx < m.flow.len and screen.keepBottom(m.flow[m.idx].id);
 }
 
 fn onReview(m: *const Model) bool {
-    return m.state == .wizard and m.idx < m.flow.len and eql(u8, m.flow[m.idx].key, "review");
+    return m.state == .wizard and m.idx < m.flow.len and m.flow[m.idx].id == .review;
 }
 
 pub fn frameWizard(m: *const Model) []const u8 {
@@ -312,56 +308,7 @@ pub fn viewWizard(m: *const Model) []const u8 {
     const inner = innerW(m);
 
     var c: ui.Buf = .{};
-    c.add(&.{ ui.bold(ui.c_brand, s.title), "\n\n" });
-    if (s.kind == .confirm and eql(u8, s.key, "review")) {
-        // A tight grid drops the hint.
-        const hint = if (m.fit.tight_card)
-            ""
-        else
-            ui.cat(&.{ "\n", ui.fg(ui.c_dim, i18n.t("↑↓ pick a row · enter edits it while No is selected")) });
-        c.add(&.{ reviewBody(m, inner), "\n\n", confirmButtons(m), hint });
-    } else switch (s.kind) {
-        .partition => c.add(&.{part_view.partBody(m, inner)}),
-        .custom_part => c.add(&.{custom.customBody(m, inner)}),
-        .info => c.add(&.{infoBody(m, inner)}),
-        .net => c.add(&.{part_view.netBody(m, inner)}),
-        .administrator => c.add(&.{accounts.administratorBody(m, inner)}),
-        .root_account => c.add(&.{accounts.rootAccountBody(m, inner)}),
-        .fonts => c.add(&.{fonts.fontsBody(m, inner)}),
-        .other_people => {
-            for (s.desc) |d| c.add(&.{ ui.fg(ui.c_sub, ui.truncW(d, inner)), "\n" });
-            c.add(&.{ "\n", accounts.otherPeopleBody(m, inner) });
-        },
-        .select, .input, .confirm => {
-            var lines = s.desc;
-            if (eql(u8, s.key, model.switch_key)) {
-                lines = std.mem.concat(ui.fa, []const u8, &.{ &.{i18n.tf("Layouts: {s}", .{xkbNames(m)})}, s.desc }) catch app.oom();
-            }
-            for (lines) |d| c.add(&.{ ui.fg(ui.c_sub, ui.truncW(d, inner)), "\n" });
-            if (eql(u8, s.key, "diskpick") and m.disk_hint.len > 0) {
-                const style = ui.sty().foreground(ui.c_yell).width(u(inner));
-                c.add(&.{ "\n", ui.render(style, ui.cat(&.{ "⚠ ", m.disk_hint })), "\n" });
-            }
-            c.add(&.{"\n"});
-            if (s.kind == .select) {
-                c.add(&.{m.pick.view(inner, m.phase)});
-            } else if (s.kind == .input) {
-                c.add(&.{ inputBox(m.input, s.placeholder, s.password), "\n" });
-                if (m.input_err.len > 0) {
-                    c.add(&.{ ui.fg(ui.c_red, ui.cat(&.{ "⚠ ", m.input_err })), "\n" });
-                } else {
-                    c.add(&.{ ui.fg(ui.c_dim, i18n.t("enter to accept")), "\n" });
-                }
-            } else if (eql(u8, s.key, "encryption") and m.enc_stage > 0) {
-                const label = if (m.enc_stage == 2) i18n.t("Confirm passphrase:") else i18n.t("Set a LUKS passphrase:");
-                c.add(&.{ ui.fg(ui.c_text, label), "\n", inputBox(m.input, "", true), "\n" });
-                if (m.enc_err.len > 0) c.add(&.{ ui.fg(ui.c_red, ui.cat(&.{ "⚠ ", m.enc_err })), "\n" });
-                c.add(&.{ui.fg(ui.c_dim, i18n.t("enter to continue · esc cancel"))});
-            } else {
-                c.add(&.{confirmButtons(m)});
-            }
-        },
-    }
+    c.add(&.{ ui.bold(ui.c_brand, s.title), "\n\n", screen.body(m, inner) });
 
     // boxLines, not padLines: one long row must not widen the card past the grid.
     const lines = ui.splitLines(boxLines(c.str(), inner));
@@ -372,14 +319,6 @@ pub fn viewWizard(m: *const Model) []const u8 {
     const card = ui.render(ui.sty().border(ui.border()).borderFg(ui.c_blue).padding(pad, 2), ui.joinSep(lines, "\n"));
     if (m.fit.no_rail) return card;
     return ui.joinHorizontal(.top, &.{ rail(m), "  ", card });
-}
-
-/// The keyboard's XKB layouts as "de, us (dvorak)".
-fn xkbNames(m: *const Model) []const u8 {
-    const xs = m.xkbLayouts(ui.fa);
-    const names = ui.fa.alloc([]const u8, xs.len) catch app.oom();
-    for (xs, names) |x, *n| n.* = if (x.variant.len > 0) ui.fmt("{s} ({s})", .{ x.layout, x.variant }) else x.layout;
-    return ui.joinSep(names, ", ");
 }
 
 pub fn labelStyled(sel: bool, s: []const u8, w: i64) []const u8 {
@@ -467,7 +406,7 @@ pub fn hwGateLines(m: *const Model) []const []const u8 {
 }
 
 /// The non-blocking heads-up while Secure Boot is on.
-fn secureBootNote() []const []const u8 {
+pub fn secureBootNote() []const []const u8 {
     var out: ui.Lines = .{};
     out.add(&.{
         ui.fg(ui.c_yell, i18n.t("Note: Secure Boot is enabled.")),
@@ -498,23 +437,6 @@ pub fn helpBody(_: *const Model) []const u8 {
     }, "\n");
 }
 
-/// Nerd-font icons per step (only when ui.nerd).
-fn stepIcon(key: []const u8) []const u8 {
-    const icons = [_][2][]const u8{
-        .{ "keyboard", "\u{f11c}" },      .{ model.switch_key, "\u{f11c}" },
-        .{ "locale", "\u{f0ac}" },        .{ "fonts", "\u{f031}" },
-        .{ "timezone", "\u{f017}" },      .{ "network", "\u{f1eb}" },
-        .{ "hardware", "\u{f2db}" },      .{ "diskpick", "\u{f0a0}" },
-        .{ "disk", "\u{f0a0}" },          .{ "partitions", "\u{f1c0}" },
-        .{ "custom", "\u{f1c0}" },        .{ "hostname", "\u{f109}" },
-        .{ "administrator", "\u{f007}" }, .{ "root-account", "\u{f023}" },
-        .{ "other-people", "\u{f0c0}" },  .{ "encryption", "\u{f132}" },
-        .{ "review", "\u{f022}" },
-    };
-    for (icons) |kv| if (eql(u8, kv[0], key)) return kv[1];
-    return "";
-}
-
 pub fn activeTotal(m: *const Model) i64 {
     var n: i64 = 0;
     for (0..m.flow.len) |i| {
@@ -541,7 +463,7 @@ pub fn rail(m: *const Model) []const u8 {
         if (!m.stepActive(i)) continue;
         n += 1;
         if (i <= m.idx) cur = n - 1;
-        const icon: []const u8 = if (ui.nerd) stepIcon(s.key) else "";
+        const icon: []const u8 = if (ui.nerd) screen.icon(s.id) else "";
         const color = if (i < m.idx) ui.c_green else if (i == m.idx and (m.state == .wizard or m.state == .transition)) ui.c_brand else ui.c_dim;
         const fallback = if (i < m.idx)
             ui.cat(&.{ ui.g.check, " " })
@@ -553,12 +475,8 @@ pub fn rail(m: *const Model) []const u8 {
         const name = if (s.label.len > 0) s.label else s.key;
         if (i < m.idx) {
             var l = ui.cat(&.{ mark, ui.fg(ui.c_text, name) });
-            var v = m.picks.get(s.key);
-            // The switch key's value is an XKB option name: not worth the room.
-            if (v.len > 0 and !eql(u8, s.key, model.switch_key)) {
-                if (s.kind == .confirm) {
-                    v = if (eql(u8, v, "1")) i18n.t("yes") else if (eql(u8, v, "0")) i18n.t("no") else "";
-                }
+            const v = screen.railValue(m, s);
+            if (v.len > 0) {
                 l = ui.cat(&.{ l, " ", ui.fg(ui.c_dim, ui.truncW(v, 14 - @as(i64, @intCast(s.key.len)))) });
             }
             steps.add(&.{l});
@@ -595,301 +513,16 @@ pub fn inputBox(value: []const u8, placeholder: []const u8, secret: bool) []cons
     return ui.cat(&.{ prompt, ui.fg(ui.c_text, shown), caret });
 }
 
-pub fn confirmButtons(m: *const Model) []const u8 {
+/// The Yes/No buttons, Yes highlighted when yes.
+pub fn confirmButtons(m: *const Model, yes_on: bool) []const u8 {
     const plain = ui.sty().padding(0, 3);
     const on = plain.background(ui.c_brand).foreground(ui.c_bg).bold(true);
     const off = plain.foreground(ui.c_sub);
-    const yes = ui.render(if (m.yes) on else off, i18n.t("Yes"));
-    const no = ui.render(if (m.yes) off else on, i18n.t("No"));
+    const yes = ui.render(if (yes_on) on else off, i18n.t("Yes"));
+    const no = ui.render(if (yes_on) off else on, i18n.t("No"));
     const buttons = ui.joinHorizontal(.top, &.{ yes, "  ", no });
     if (m.fit.tight_card) return ui.cat(&.{ buttons, "\n", ui.fg(ui.c_dim, i18n.t("←/→ · enter")) });
     return ui.cat(&.{ buttons, "\n\n", ui.fg(ui.c_dim, i18n.t("←/→ or y/n · enter")) });
-}
-
-/// "us + de, fr": the main layout and the extras.
-fn keyboardReview(m: *const Model) []const u8 {
-    const main = def(m.picks.get("keyboard"), model.default_keymap);
-    const extras = m.picks.extras("keyboard");
-    if (extras.len == 0) return main;
-    return ui.cat(&.{ main, " + ", ui.joinSep(extras, ", ") });
-}
-
-/// The name of the switch-key option opt.
-fn switchKeyLabel(opt: []const u8) []const u8 {
-    for (model.switchKeys(ui.fa)) |k| if (eql(u8, k.key, opt)) return k.label;
-    return opt;
-}
-
-/// "de_DE.UTF-8 + en_GB.UTF-8 · others removed".
-fn languagesReview(m: *const Model) []const u8 {
-    const main = def(m.picks.get("locale"), model.default_locale);
-    const extras = m.picks.extras("locale");
-    const kept = if (extras.len == 0) main else ui.cat(&.{ main, " + ", ui.joinSep(extras, ", ") });
-    return i18n.tf("{s} · others removed", .{kept});
-}
-
-/// The steps Review's rows edit, in the order the rows are shown.
-const review_order = [_][]const u8{
-    "keyboard",      model.switch_key, "locale",       "fonts",      "timezone",
-    "network",       "hardware",       "diskpick",     "disk",       "hostname",
-    "administrator", "root-account",   "other-people", "encryption", "partitions",
-    "custom",
-};
-
-/// The rows Review's cursor can reach: those whose step is in the flow and
-/// active.
-pub fn reviewTargets(m: *const Model) []const []const u8 {
-    var out: ui.Lines = .{};
-    for (review_order) |key| {
-        const i = model.flowIndex(m.flow, key) orelse continue;
-        if (m.stepActive(i)) out.add(&.{key});
-    }
-    return out.items();
-}
-
-/// The step under Review's cursor.
-pub fn reviewSelected(m: *const Model) ?[]const u8 {
-    const keys = reviewTargets(m);
-    for (keys) |key| if (eql(u8, key, m.review_sel)) return key;
-    return if (keys.len > 0) keys[0] else null;
-}
-
-/// Review's lines, noting where the cursor is and which lines a short grid can
-/// do without.
-const ReviewLines = struct {
-    lines: ui.Lines = .{},
-    spare: std.ArrayList(usize) = .empty,
-    selected: []const u8,
-    cursor: ?usize = null,
-
-    fn add(r: *ReviewLines, ls: []const []const u8) void {
-        r.lines.add(ls);
-    }
-
-    /// An indented line that edits no step.
-    fn info(r: *ReviewLines, text: []const u8) void {
-        r.add(&.{ui.cat(&.{ "  ", text })});
-    }
-
-    /// The line that edits step, marked when the cursor is on it. A kept line
-    /// stays on every grid.
-    fn row(r: *ReviewLines, step: []const u8, text: []const u8, keep: bool) void {
-        const at_cursor = r.cursor == null and eql(u8, step, r.selected);
-        const i = r.lines.items().len;
-        if (at_cursor) {
-            r.cursor = i;
-        } else if (!keep) {
-            r.spare.append(ui.fa, i) catch app.oom();
-        }
-        const mark = if (at_cursor) ui.bold(ui.c_brand, ui.g.prompt) else "  ";
-        r.add(&.{ui.cat(&.{ mark, text })});
-    }
-
-    /// The lines without the `drop` spare ones farthest from the cursor.
-    fn without(r: *ReviewLines, drop: i64) []const []const u8 {
-        const all = r.lines.items();
-        if (drop <= 0) return all;
-        const Far = struct {
-            fn first(cur: usize, a: usize, b: usize) bool {
-                const da = @max(a, cur) - @min(a, cur);
-                const db = @max(b, cur) - @min(b, cur);
-                return if (da == db) a < b else da > db;
-            }
-        };
-        std.mem.sort(usize, r.spare.items, r.cursor orelse 0, Far.first);
-        const gone = r.spare.items[0..@min(u(drop), r.spare.items.len)];
-        var out: ui.Lines = .{};
-        for (all, 0..) |l, i| {
-            if (std.mem.indexOfScalar(usize, gone, i) == null) out.add(&.{l});
-        }
-        return out.items();
-    }
-};
-
-pub fn reviewBody(m: *const Model, w: i64) []const u8 {
-    const row = struct {
-        fn f(k: []const u8, v: []const u8, width: i64) []const u8 {
-            return ui.cat(&.{ ui.fg(ui.c_sub, ui.leftAlign(k, 11)), ui.fg(ui.c_text, ui.truncW(v, width - 14)) });
-        }
-    }.f;
-    const field = struct {
-        fn f(label: []const u8, value: []const u8) []const u8 {
-            return ui.cat(&.{ ui.fg(ui.c_sub, label), value });
-        }
-    }.f;
-    const note = struct {
-        fn f(text: []const u8) []const u8 {
-            return ui.fg(ui.c_yell, ui.cat(&.{ "             ", text }));
-        }
-    }.f;
-
-    const strat = m.picks.get("disk");
-    const along = eql(u8, strat, "alongside");
-    const is_custom = eql(u8, strat, "custom");
-    const create_esp = eql(u8, m.probe_verdict, "create-esp");
-    const swap = if (m.swap_g == 0) i18n.t("none") else ui.fmt("{d}G", .{uint(m.swap_g)});
-    var esp = ui.fmt("{d}G", .{uint(m.esp_g)});
-    var boot_kind: []const u8 = "ESP";
-    if (along) {
-        boot_kind = "boot";
-        const mode = layout.espMode(m);
-        const kind = if (eql(u8, mode, "shared")) "XBOOTLDR" else if (eql(u8, mode, "dedicated")) i18n.t("dedicated ESP") else "boot";
-        esp = ui.fmt("{d}G {s}", .{ model.alongside_boot_gib, kind });
-    }
-    // The destructive strategies are red and bold so the wipe is undeniable
-    // before the user moves to Yes; alongside is green.
-    const strat_cell = if (eql(u8, strat, "whole"))
-        ui.bold(ui.c_red, i18n.t("ERASE whole disk"))
-    else if (along and create_esp)
-        ui.fg(ui.c_green, i18n.t("install into free space (new ESP)"))
-    else if (along)
-        ui.fg(ui.c_green, i18n.t("alongside (keep existing OS)"))
-    else if (is_custom)
-        ui.bold(ui.c_red, i18n.t("custom partitions (root is erased)"))
-    else
-        ui.bold(ui.c_red, i18n.t("unset (refused)"));
-    const target = if (is_custom)
-        i18n.tf("⚠ this writes to partitions on {s}", .{m.disk_dev})
-    else
-        i18n.tf("⚠ this writes the layout below to {s}", .{m.disk_dev});
-
-    var lines: ReviewLines = .{ .selected = reviewSelected(m) orelse "" };
-    lines.spare.append(ui.fa, 0) catch app.oom(); // the heading repeats the title
-    lines.add(&.{
-        ui.bold(ui.c_brand, i18n.t("Review, then confirm to install")),
-        "",
-        ui.fg(ui.c_red, target),
-        "",
-    });
-    lines.row("keyboard", row(i18n.t("keyboard"), keyboardReview(m), w), false);
-    const opt = m.xkbOptions();
-    if (opt.len > 0) lines.row(model.switch_key, row(i18n.t("switch key"), switchKeyLabel(opt), w), false);
-    lines.row("locale", row(i18n.t("languages"), languagesReview(m), w), false);
-    lines.row("fonts", row(i18n.t("fonts"), fonts.fontsReview(m), w), false);
-    lines.row("timezone", row(i18n.t("time zone"), m.picks.get("timezone"), w), false);
-    const network = if (eql(u8, m.picks.get("network"), "offline"))
-        i18n.t("offline image")
-    else if (m.net_online)
-        i18n.t("connected")
-    else
-        i18n.t("not connected");
-    lines.row("network", row(i18n.t("network"), network, w), false);
-    lines.row("hardware", row(i18n.t("firmware"), "UEFI", w), false);
-    // The target and what happens to it stay on every grid.
-    lines.row("diskpick", row(i18n.t("disk"), m.disk_dev, w), true);
-    lines.row("disk", field(ui.leftAlign(i18n.t("strategy"), 11), strat_cell), true);
-    lines.row("hostname", row(i18n.t("hostname"), m.picks.get("hostname"), w), false);
-    lines.row("administrator", row(i18n.t("admin"), accounts.accountReviewName(m.picks.get("username"), m.accounts.admin_full_name), w), false);
-    lines.row("root-account", row(i18n.t("root"), accounts.rootReviewLabel(m.accounts.root_mode), w), false);
-    for (m.accounts.people) |p| {
-        const who = ui.cat(&.{ accounts.accountReviewName(p.name, p.full_name), " · ", accounts.roleLabel(p.role) });
-        lines.row("other-people", row(i18n.t("person"), who, w), false);
-    }
-    if (m.accounts.people.len == 0) lines.row("other-people", row(i18n.t("people"), i18n.t("none"), w), false);
-    lines.row("encryption", row(i18n.t("encryption"), m.picks.get("encryption"), w), false);
-    lines.add(&.{""});
-    if (is_custom) {
-        for (custom.customReviewLines(m, w - 2)) |l| lines.row("custom", l, false);
-    } else {
-        const layout_line = i18n.tf("{s} {s} · root {d}G · swap {s}", .{ boot_kind, esp, layout.availRoot(m) - m.swap_g, swap });
-        lines.row("partitions", field(i18n.t("layout     "), ui.fg(ui.c_text, layout_line)), false);
-    }
-    lines.spare.append(ui.fa, lines.lines.items().len) catch app.oom();
-    lines.info(field(i18n.t("subvols    "), ui.fg(ui.c_text, "deploy/<id> @var @home")));
-    if (m.kept.len > 0 and !is_custom) {
-        lines.info(field(i18n.t("kept       "), ui.fg(ui.c_yell, i18n.tf("{d} existing partition(s)", .{m.kept.len}))));
-    }
-    const boot = i18n.t("boot       ");
-    if (along and create_esp) {
-        lines.info(field(boot, ui.fg(ui.c_text, i18n.t("new 2 GiB EFI partition + root created in the free space; existing partitions are untouched"))));
-    } else if (along) {
-        const existing = if (eql(u8, m.esp_kind, "windows"))
-            "Windows"
-        else if (eql(u8, m.esp_kind, "void"))
-            product
-        else if (eql(u8, m.esp_kind, "linux"))
-            "Linux"
-        else
-            i18n.t("existing OS");
-        if (eql(u8, layout.espMode(m), "dedicated")) {
-            const text = i18n.tf("dedicated " ++ product ++ " ESP; existing {s} ESP is untouched", .{existing});
-            lines.info(field(boot, ui.fg(ui.c_text, text)));
-        } else {
-            const shared = i18n.tf("shared existing ESP ({s}, backed up first)", .{m.esp_kind});
-            if (eql(u8, m.existing_boot, "none")) {
-                lines.info(field(boot, ui.fg(ui.c_text, shared)));
-                lines.add(&.{note(i18n.t("existing system stays available through the firmware menu only (no chainload entry found)"))});
-            } else {
-                const text = i18n.tf("{s} + {s} (existing) entry in the boot menu", .{ shared, existing });
-                lines.info(field(boot, ui.fg(ui.c_text, text)));
-            }
-            if (m.esp_count > 1) {
-                lines.add(&.{note(i18n.tf("{d} EFI partitions found; " ++ product ++ " shares the {s} ESP", .{ uint(m.esp_count), m.esp_kind }))});
-            }
-        }
-    }
-    if (m.reclaim.len > 0 and along) {
-        const text = i18n.tf("{d} leftover partition(s) ({d}G) from a failed prior install", .{ m.reclaim.len, uint(m.reclaim_g) });
-        lines.info(field(i18n.t("reclaim    "), ui.fg(ui.c_red, text)));
-    }
-    // A destructive step blocks the install behind the typed ERASE; the wording
-    // says exactly what is destroyed.
-    if (eql(u8, strat, "whole") and layout.diskPopulated(m)) {
-        const names = ui.fa.alloc([]const u8, m.existing.len) catch app.oom();
-        for (m.existing, names) |p, *name| name.* = p.dev;
-        const list = ui.truncW(ui.joinSep(names, ", "), w - 30);
-        lines.add(&.{ "", ui.bold(ui.c_red, i18n.tf("⚠ ERASING {d} existing partition(s): {s}", .{ m.existing.len, list })) });
-        lines.add(eraseAckLines(m));
-    } else if (along and m.reclaim.len > 0) {
-        const text = i18n.tf("⚠ reclaiming {d} leftover partition(s) ({d}G) from a failed prior install", .{ m.reclaim.len, uint(m.reclaim_g) });
-        lines.add(&.{ "", ui.bold(ui.c_red, text) });
-        lines.add(eraseAckLines(m));
-    } else if (is_custom and custom.customBlockReason(m).len == 0) {
-        lines.add(&.{ "", ui.bold(ui.c_red, i18n.tf("⚠ ERASING root partition {s}", .{m.custom.root})) });
-        if (m.custom.format_efi) {
-            lines.add(&.{ui.bold(ui.c_red, i18n.tf("⚠ ERASING EFI partition {s} (other bootloaders on it are lost)", .{m.custom.efi}))});
-        }
-        lines.add(eraseAckLines(m));
-    }
-    // BitLocker: booting a locked Windows through our menu asks for its key.
-    if (along and m.bitlocker) {
-        lines.add(&.{
-            "",
-            ui.fg(ui.c_yell, i18n.t("⚠ BitLocker: booting Windows via the " ++ product ++ " menu demands the recovery key")),
-            ui.fg(ui.c_dim, i18n.t("  until you suspend it in Windows (or boot Windows via the firmware menu).")),
-        });
-    }
-    if (m.hw_secure_boot) {
-        lines.add(&.{""});
-        lines.add(secureBootNote());
-    }
-    const blocked = layout.reviewBlockReason(m);
-    if (blocked.len > 0) lines.add(&.{ "", ui.bold(ui.c_red, ui.cat(&.{ "⚠ ", blocked })) });
-    // On a short grid the spacer rows go first: losing the bottom would cost the
-    // confirm buttons. Then go the rows away from the cursor.
-    if (m.fit.tight_card) {
-        var kept: ui.Lines = .{};
-        for (lines.without(m.fit.review_drop)) |l| {
-            if (std.mem.trim(u8, l, " \t\r\n").len > 0) kept.add(&.{l});
-        }
-        return kept.join();
-    }
-    return ui.joinSep(lines.without(m.fit.review_drop), "\n");
-}
-
-/// The typed-ERASE prompt: an input box at wipe_stage 1, otherwise a hint.
-pub fn eraseAckLines(m: *const Model) []const []const u8 {
-    var out: ui.Lines = .{};
-    if (m.wipe_stage == 1) {
-        out.add(&.{
-            "",
-            ui.fg(ui.c_yell, i18n.t("type ERASE then press enter to confirm  ·  esc cancels")),
-            inputBox(m.erase_input, "ERASE", false),
-        });
-    } else {
-        out.add(&.{ui.fg(ui.c_dim, i18n.t("switch to Yes and press enter; you will be asked to type ERASE"))});
-    }
-    return out.items();
 }
 
 /// Sample backend output for the snapshot preview; a real install streams the
@@ -943,9 +576,9 @@ pub fn viewDone(m: *const Model) []const u8 {
     const text = ui.cat(&.{
         ui.bold(ui.c_green, ui.cat(&.{ ui.g.check, "  ", i18n.t(product ++ " installed") })),
         "\n\n",
-        ui.fg(ui.c_text, ui.cat(&.{ def(m.picks.get("hostname"), model.default_hostname), " · ", username })),
+        ui.fg(ui.c_text, ui.cat(&.{ def(m.picks.get(model.pickKey(.hostname)), model.default_hostname), " · ", username })),
         "\n",
-        ui.fg(ui.c_sub, ui.cat(&.{ i18n.t("encryption: "), m.picks.get("encryption"), " · ", m.picks.get("timezone") })),
+        ui.fg(ui.c_sub, ui.cat(&.{ i18n.t("encryption: "), m.picks.get(model.pickKey(.encryption)), " · ", m.picks.get(model.pickKey(.timezone)) })),
         "\n\n",
         ui.fg(ui.c_sub, i18n.t("what's next")),
         "\n",
@@ -987,62 +620,8 @@ pub fn viewFailed(m: *const Model) []const u8 {
 }
 
 pub fn footer(m: *const Model) []const u8 {
-    const s = m.cur();
-    var parts: ui.Lines = .{};
-    const move = keyHint("↑↓", i18n.t("move"));
-    const done = keyHint("tab", i18n.t("done"));
-    const back = keyHint("esc", i18n.t("back"));
-    const quit = keyHint("q", i18n.t("quit"));
-    const cont = keyHint("enter", i18n.t("continue"));
-    const connect = keyHint("enter", i18n.t("connect"));
-    const help = keyHint("?", i18n.t("help"));
-    switch (s.kind) {
-        .partition => {
-            const row = layout.layoutRows(m)[u(m.lsel)];
-            switch (row.kind) {
-                .keep, .reclaim => parts.add(&.{ move, done, back }),
-                .carve => {
-                    // The ±big hint only fires once this row is the resize target.
-                    parts.add(&.{keyHint("←/→", i18n.t("space to take"))});
-                    if (layout.carving(m) and @as(i64, @intCast(row.index)) == m.carve_part) parts.add(&.{keyHint("shift", i18n.t("±big"))});
-                    parts.add(&.{ move, done, back });
-                },
-                .region => parts.add(&.{ keyHint("enter", i18n.t("use")), move, done, back }),
-                .size => parts.add(&.{ keyHint("←/→", i18n.t("adjust")), keyHint("shift", i18n.t("±big")), move, done, back }),
-            }
-        },
-        .custom_part => parts.add(custom.customHints(m)),
-        // Must fit 80 columns; "/ search" is on the list's own status line.
-        .fonts => parts.add(&.{ keyHint("↑↓/jk", i18n.t("move")), keyHint("tab", i18n.t("keep")), keyHint("s/r/m", i18n.t("default")), keyHint("enter", i18n.t("next")), back, quit }),
-        .info => if (biosBlocked(m)) parts.add(&.{ back, quit }) else parts.add(&.{ cont, back, help, quit }),
-        .administrator, .root_account, .other_people => parts.add(&.{ keyHint("↑↓/tab", i18n.t("move")), cont, back }),
-        .net => if (m.net_online or net.hasOfflineRepo()) {
-            parts.add(&.{ cont, back, quit });
-        } else if (m.net_stage == 1) {
-            parts.add(&.{ keyHint("type", i18n.t("password")), connect, back });
-        } else {
-            parts.add(&.{ move, connect, keyHint("r", i18n.t("rescan")), back });
-        },
-        .select => if (m.pick.multi != null) {
-            // "/ search" is on the list's own status line; this must fit 80 columns.
-            parts.add(&.{ keyHint("↑↓/jk", i18n.t("move")), keyHint("tab", i18n.t("keep")), keyHint("enter", i18n.t("main")), help, back, quit });
-        } else {
-            parts.add(&.{ keyHint("↑↓/jk", i18n.t("move")), keyHint("/", i18n.t("filter")) });
-            if (m.pick.numbered) parts.add(&.{keyHint("1-9", i18n.t("quick"))});
-            parts.add(&.{ keyHint("enter", i18n.t("select")), help, back, quit });
-        },
-        .input => parts.add(&.{ keyHint("type", i18n.t("edit")), keyHint("enter", i18n.t("accept")), back, quit }),
-        .confirm => if (eql(u8, s.key, "encryption") and m.enc_stage > 0) {
-            parts.add(&.{ keyHint("type", i18n.t("passphrase")), keyHint("enter", i18n.t("next")), keyHint("esc", i18n.t("cancel")) });
-        } else if (eql(u8, s.key, "review") and m.wipe_stage == 0) {
-            const enter = if (m.yes) i18n.t("install") else i18n.t("edit");
-            parts.add(&.{ keyHint("↑↓/jk", i18n.t("move")), keyHint("←/→", i18n.t("choose")), keyHint("enter", enter), back, quit });
-        } else {
-            parts.add(&.{ keyHint("←/→", i18n.t("choose")), keyHint("enter", i18n.t("confirm")), back, quit });
-        },
-    }
     // The step count lives in the header progress bar.
-    const bar = ui.joinSep(parts.items(), ui.fg(ui.c_dim, "  ·  "));
+    const bar = ui.joinSep(screen.hints(m), ui.fg(ui.c_dim, "  ·  "));
     return ui.cat(&.{ "\n", ui.placeHorizontal(m.w, .center, bar) });
 }
 

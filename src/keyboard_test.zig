@@ -78,10 +78,10 @@ test "steps omit the keyboard on a preset" {
 
     e.setenv("VOID_KB_PRESET", "it");
     const s = model.steps();
-    try t.expectEqualStrings(model.switch_key, s[0].key);
+    try t.expectEqualStrings(model.pickKey(.switch_key), s[0].key);
     try t.expectEqualStrings("locale", s[1].key);
     try t.expectEqual(full.len - 1, s.len);
-    try t.expectEqual(model.flowIndex(s, "hostname").? + 1, model.flowIndex(s, "administrator").?);
+    try t.expectEqual(model.stepIndex(s, .hostname).? + 1, model.stepIndex(s, .administrator).?);
 }
 
 test "keyboard country locales are promoted" {

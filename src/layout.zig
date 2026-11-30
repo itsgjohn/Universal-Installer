@@ -35,7 +35,7 @@ pub const Row = struct {
 };
 
 fn strategy(m: *const Model) []const u8 {
-    return m.picks.get("disk");
+    return m.picks.get(model.pickKey(.disk));
 }
 
 fn alongside(m: *const Model) bool {
@@ -257,7 +257,7 @@ pub fn partKey(m: *Model, k: []const u8) void {
         m.resetLayoutChoices();
     } else if (eql(u8, k, "tab")) {
         if (!partReady(m)) return;
-        m.picks.put("partitions", layoutSummary(m));
+        m.picks.put(model.pickKey(.partitions), layoutSummary(m));
         m.advance();
     }
     if (delta == 0) return;

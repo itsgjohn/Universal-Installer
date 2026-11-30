@@ -6,6 +6,7 @@ const app = @import("app.zig");
 const ui = @import("ui.zig");
 const model = @import("model.zig");
 const views = @import("views.zig");
+const review = @import("screens/review.zig");
 const alongside_test = @import("alongside_test.zig");
 const h = @import("testing.zig");
 const Model = h.Model;
@@ -69,8 +70,8 @@ test "review keeps the cursor row on every grid" {
         var m = wizardAt("review", sz[0], sz[1]);
         m.picks.putSel("keyboard", .{ .main = "us", .extras = &.{"de"} });
         m.accounts.people = &.{ .{ .name = "alex", .role = "admin" }, .{ .name = "jo", .role = "standard" } };
-        for (views.reviewTargets(&m)) |key| {
-            m.review_sel = key;
+        for (review.targets(&m)) |id| {
+            m.screens.review.sel = id;
             const got = h.stripSgr(views.fittedFrame(&m));
             var marked: usize = 0;
             var rows = std.mem.splitScalar(u8, got, '\n');
@@ -79,7 +80,7 @@ test "review keeps the cursor row on every grid" {
             if (marked != 1 or box.h > sz[1] or !h.contains(got, "/dev/nvme0n1") or
                 !h.contains(got, "ERASE whole disk") or !h.contains(got, "Yes"))
             {
-                std.debug.print("{s} at {d}x{d}:\n{s}\n", .{ key, sz[0], sz[1], got });
+                std.debug.print("{t} at {d}x{d}:\n{s}\n", .{ id, sz[0], sz[1], got });
                 return error.TestUnexpectedResult;
             }
         }

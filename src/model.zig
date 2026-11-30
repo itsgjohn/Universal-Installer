@@ -1,6 +1,7 @@
 // model.zig: the wizard's state, its fixed steps, and moving between them.
-// Each area's behaviour lives in its own file (accounts, custom, fonts, layout,
-// views, part_view, install), called as `layout.availRoot(m)`.
+// Each step's behaviour lives in screens/<id>.zig (dispatched by screen.zig);
+// each area's in its own file (accounts, custom, fonts, layout, views,
+// part_view, install), called as `layout.availRoot(m)`.
 const std = @import("std");
 const app = @import("app.zig");
 const i18n = @import("i18n.zig");
@@ -12,10 +13,8 @@ const xkb = @import("xkb.zig");
 const spring = @import("spring.zig");
 const accounts = @import("accounts.zig");
 const custom = @import("custom.zig");
-const layout = @import("layout.zig");
 const views = @import("views.zig");
-const part_view = @import("part_view.zig");
-const install = @import("install.zig");
+const screen = @import("screen.zig");
 const picker = @import("picker.zig");
 const fonts = @import("fonts.zig");
 const ui = @import("ui.zig");
@@ -26,19 +25,7 @@ pub const Selection = picker.Selection;
 const Part = disks.Part;
 const eql = std.mem.eql;
 
-pub const Kind = enum {
-    select,
-    input,
-    confirm,
-    partition,
-    custom_part, // cfdisk action plus the EFI and root partition pickers
-    info,
-    net, // connectivity / Wi-Fi
-    administrator,
-    root_account,
-    other_people,
-    fonts, // the font keep list and the default sans / serif / mono
-};
+pub const StepId = screen.StepId;
 
 pub const min_disk_gib = 32; // installer floor: min root + 1G ESP + swap headroom
 pub const min_root_gib = 20; // room for several deployments plus /var and /home
@@ -55,10 +42,22 @@ pub const min_term_h = 16;
 /// it aborts.
 pub const abort_window_ms = 3000;
 
+/// The key step id stores its pick under, also its name on the rail unless it
+/// has a label. The step list and every reader of a pick go through here.
+pub fn pickKey(id: StepId) []const u8 {
+    return switch (id) {
+        .switch_key => "keyboard-switch",
+        .root_account => "root-account",
+        .other_people => "other-people",
+        else => @tagName(id),
+    };
+}
+
 pub const Step = struct {
+    id: StepId,
+    /// The picks key the step stores its choice under.
     key: []const u8,
     title: []const u8,
-    kind: Kind,
     desc: []const []const u8 = &.{},
     items: []const Item = &.{},
     numbered: bool = false,
@@ -72,10 +71,6 @@ pub const Step = struct {
     /// status hint.
     multi: ?struct { tag: []const u8, hint: []const u8 } = null,
 };
-
-/// The step, and its pick, holding the XKB option that switches between several
-/// layouts.
-pub const switch_key = "keyboard-switch";
 
 /// The switch key used when none was picked.
 pub const default_switch_key = "grp:win_space_toggle";
@@ -196,28 +191,29 @@ pub fn ssids() []const Item {
     return dupeItems(&.{.{ .key = "", .label = i18n.t("No networks found"), .hint = i18n.t("move closer or use ethernet") }});
 }
 
-/// The fixed wizard flow. partitions and custom are alternatives: the disk
-/// strategy decides which is active (see stepActive).
+/// The fixed wizard flow; each step's behaviour is in screens/<id>.zig.
+/// partitions and custom are alternatives: the disk strategy decides which is
+/// active (see stepActive).
 pub fn steps() []const Step {
     const all = [_]Step{
-        .{ .key = "keyboard", .title = i18n.t("Keyboard layout"), .kind = .select, .items = keymaps(), .desc = desc(&.{ i18n.t("The main layout is used on the console and the desktop."), i18n.t("Add more layouts to switch between them on the desktop.") }), .multi = .{ .tag = i18n.t("main"), .hint = i18n.t("enter main layout · tab add layout · / search") } },
-        .{ .key = switch_key, .label = i18n.t("Switch key"), .title = i18n.t("Layout switch key"), .kind = .select, .items = switchKeys(app.arena), .numbered = true, .desc = desc(&.{i18n.t("Pick the keys that switch between them on the desktop.")}) },
-        .{ .key = "locale", .title = i18n.t("System locale"), .kind = .select, .items = locales(), .desc = desc(&.{ i18n.t("Language and formats of the installed system."), i18n.t("Languages you do not keep are removed from it.") }), .multi = .{ .tag = i18n.t("main"), .hint = i18n.t("enter main language · tab keep extra · / search") } },
-        .{ .key = "fonts", .title = i18n.t("Fonts"), .kind = .fonts, .desc = desc(&.{ i18n.t("Tab keeps a font; the rest are removed from the system."), i18n.t("s / r / m make it the default sans, serif or mono font.") }) },
-        .{ .key = "timezone", .title = i18n.t("Time zone"), .kind = .select, .items = timezones(), .desc = desc(&.{i18n.t("Press / to search a Region/City or a fixed offset such as UTC-3.")}) },
-        .{ .key = "network", .title = i18n.t("Network"), .kind = .net },
-        .{ .key = "hardware", .title = i18n.t("Hardware"), .kind = .info },
-        .{ .key = "diskpick", .title = i18n.t("Target disk"), .kind = .select, .items = diskItems(), .numbered = true, .desc = desc(&.{ i18n.t("Pick the disk to install onto."), i18n.t("Everything after this applies to it.") }) },
-        // loadStep swaps in the picked disk's strategies.
-        .{ .key = "disk", .title = i18n.t("Where to install"), .kind = .select, .items = diskStrategiesFor(.{}), .numbered = true, .desc = desc(&.{i18n.t("Nothing is erased until you confirm.")}) },
-        .{ .key = "partitions", .title = i18n.t("Disk layout"), .kind = .partition },
-        .{ .key = "custom", .title = i18n.t("Custom partition"), .kind = .custom_part },
-        .{ .key = "hostname", .title = i18n.t("Hostname"), .kind = .input, .placeholder = default_hostname, .deflt = default_hostname, .desc = desc(&.{i18n.t("Letters, digits and dashes.")}) },
-        .{ .key = "administrator", .title = i18n.t("Administrator account"), .kind = .administrator },
-        .{ .key = "root-account", .title = i18n.t("Root account"), .kind = .root_account },
-        .{ .key = "other-people", .title = i18n.t("Other people"), .kind = .other_people, .desc = desc(&.{i18n.t("Optional accounts for everyone else who uses this computer.")}) },
-        .{ .key = "encryption", .title = i18n.t("Disk encryption"), .kind = .confirm, .desc = desc(&.{ i18n.t("Encrypt the root with LUKS?"), i18n.t("You type its passphrase at every boot.") }) },
-        .{ .key = "review", .title = i18n.t("Review"), .kind = .confirm, .desc = desc(&.{i18n.t("Last safe point before the install starts.")}) },
+        .{ .id = .keyboard, .key = pickKey(.keyboard), .title = i18n.t("Keyboard layout"), .items = keymaps(), .desc = desc(&.{ i18n.t("The main layout is used on the console and the desktop."), i18n.t("Add more layouts to switch between them on the desktop.") }), .multi = .{ .tag = i18n.t("main"), .hint = i18n.t("enter main layout · tab add layout · / search") } },
+        .{ .id = .switch_key, .key = pickKey(.switch_key), .label = i18n.t("Switch key"), .title = i18n.t("Layout switch key"), .items = switchKeys(app.arena), .numbered = true, .desc = desc(&.{i18n.t("Pick the keys that switch between them on the desktop.")}) },
+        .{ .id = .locale, .key = pickKey(.locale), .title = i18n.t("System locale"), .items = locales(), .desc = desc(&.{ i18n.t("Language and formats of the installed system."), i18n.t("Languages you do not keep are removed from it.") }), .multi = .{ .tag = i18n.t("main"), .hint = i18n.t("enter main language · tab keep extra · / search") } },
+        .{ .id = .fonts, .key = pickKey(.fonts), .title = i18n.t("Fonts"), .desc = desc(&.{ i18n.t("Tab keeps a font; the rest are removed from the system."), i18n.t("s / r / m make it the default sans, serif or mono font.") }) },
+        .{ .id = .timezone, .key = pickKey(.timezone), .title = i18n.t("Time zone"), .items = timezones(), .desc = desc(&.{i18n.t("Press / to search a Region/City or a fixed offset such as UTC-3.")}) },
+        .{ .id = .network, .key = pickKey(.network), .title = i18n.t("Network") },
+        .{ .id = .hardware, .key = pickKey(.hardware), .title = i18n.t("Hardware") },
+        .{ .id = .diskpick, .key = pickKey(.diskpick), .title = i18n.t("Target disk"), .items = diskItems(), .numbered = true, .desc = desc(&.{ i18n.t("Pick the disk to install onto."), i18n.t("Everything after this applies to it.") }) },
+        // screens/disk.zig swaps in the picked disk's strategies.
+        .{ .id = .disk, .key = pickKey(.disk), .title = i18n.t("Where to install"), .items = diskStrategiesFor(.{}), .numbered = true, .desc = desc(&.{i18n.t("Nothing is erased until you confirm.")}) },
+        .{ .id = .partitions, .key = pickKey(.partitions), .title = i18n.t("Disk layout") },
+        .{ .id = .custom, .key = pickKey(.custom), .title = i18n.t("Custom partition") },
+        .{ .id = .hostname, .key = pickKey(.hostname), .title = i18n.t("Hostname"), .placeholder = default_hostname, .deflt = default_hostname, .desc = desc(&.{i18n.t("Letters, digits and dashes.")}) },
+        .{ .id = .administrator, .key = pickKey(.administrator), .title = i18n.t("Administrator account") },
+        .{ .id = .root_account, .key = pickKey(.root_account), .title = i18n.t("Root account") },
+        .{ .id = .other_people, .key = pickKey(.other_people), .title = i18n.t("Other people"), .desc = desc(&.{i18n.t("Optional accounts for everyone else who uses this computer.")}) },
+        .{ .id = .encryption, .key = pickKey(.encryption), .title = i18n.t("Disk encryption"), .desc = desc(&.{ i18n.t("Encrypt the root with LUKS?"), i18n.t("You type its passphrase at every boot.") }) },
+        .{ .id = .review, .key = pickKey(.review), .title = i18n.t("Review"), .desc = desc(&.{i18n.t("Last safe point before the install starts.")}) },
     };
     // On the graphical relaunch (xkb.keymapRelaunch) the layout is already
     // chosen, so the wizard resumes after it.
@@ -225,9 +221,9 @@ pub fn steps() []const Step {
     return app.arena.dupe(Step, all[skip..]) catch app.oom();
 }
 
-/// A step's position in the flow, or null.
-pub fn flowIndex(flow: []const Step, key: []const u8) ?usize {
-    for (flow, 0..) |s, i| if (eql(u8, s.key, key)) return i;
+/// Step id's position in the flow, or null.
+pub fn stepIndex(flow: []const Step, id: StepId) ?usize {
+    for (flow, 0..) |s, i| if (s.id == id) return i;
     return null;
 }
 
@@ -282,16 +278,9 @@ pub const Model = struct {
     fit: views.FitLevel = .{}, // how much chrome the grid can afford
     flow: []const Step = &.{},
     idx: usize = 0,
-    pick: Picker = .{},
-    input: []const u8 = "",
-    yes: bool = false,
-    input_err: []const u8 = "",
-    enc_stage: u8 = 0, // 0 ask · 1 passphrase · 2 confirm
-    pass1: []const u8 = "", // first passphrase entry
-    enc_err: []const u8 = "",
+    /// Each step's own fields (screen.States): m.screens.<id>.
+    screens: screen.States = .{},
     picks: Picks = .{},
-    /// The step under Review's cursor; the first row when empty or gone.
-    review_sel: []const u8 = "",
     accounts: accounts.State = .{},
     fonts: fonts.State = .{},
 
@@ -311,13 +300,10 @@ pub const Model = struct {
     disk_total: i64 = 0, // GiB (layout math)
     disk_bytes: i64 = 0,
     net_online: bool = false,
-    net_stage: u8 = 0, // 0 pick SSID · 1 Wi-Fi password
-    net_err: []const u8 = "",
     fail_step: []const u8 = "",
     log_path: []const u8 = "",
     pw_hash: []const u8 = "",
     luks_pass: []const u8 = "",
-    net_ssid: []const u8 = "",
     hw_cpu: []const u8 = "",
     hw_gpu: []const u8 = "",
     hw_mem: []const u8 = "",
@@ -377,9 +363,6 @@ pub const Model = struct {
     s_anim: f64 = 0,
     s_vel: f64 = 0,
     s_spr: spring.Spring = undefined,
-    /// The whole-disk wipe gate: 0 idle, 1 typing "ERASE", 2 confirmed.
-    wipe_stage: u8 = 0,
-    erase_input: []const u8 = "",
     /// The install-state ctrl+c: one press arms, a second one within
     /// abort_window_ms kills the backend.
     abort_armed: bool = false,
@@ -404,11 +387,11 @@ pub const Model = struct {
         };
         const kb = app.getenv("VOID_KB_PRESET");
         if (kb.len > 0) {
-            m.picks.put("keyboard", kb);
+            m.picks.put(pickKey(.keyboard), kb);
             // The relaunch file also carries the extra layouts and switch key.
             if (xkb.kbPreset(kb)) |p| {
-                m.picks.putSel("keyboard", .{ .main = kb, .extras = p.extras });
-                m.picks.put(switch_key, p.option);
+                m.picks.putSel(pickKey(.keyboard), .{ .main = kb, .extras = p.extras });
+                m.picks.put(pickKey(.switch_key), p.option);
             }
         }
         const hw = hardware.ensureHW();
@@ -448,120 +431,16 @@ pub const Model = struct {
     pub fn loadStep(m: *Model) void {
         m.enter_pos = 0;
         m.enter_vel = 0;
-        const s = m.cur();
-        switch (s.kind) {
-            .select => {
-                var items = s.items;
-                var disabled: []const []const u8 = &.{};
-                if (eql(u8, s.key, "disk")) {
-                    // The static step list was built before any disk was chosen.
-                    const c = diskStrategyChoices(disks.sysDiskLayout(m.disk_dev));
-                    items = c.items;
-                    disabled = c.disabled;
-                }
-                // Keep the keyboard's own country's locales in front.
-                if (eql(u8, s.key, "locale")) items = lists.promoteKbLocales(items, m.picks.get("keyboard"));
-                m.pick = Picker.init(items, s.numbered);
-                m.pick.disabled = disabled;
-                m.pick.height = views.listRows(m);
-                m.setMulti();
-                if (eql(u8, s.key, switch_key)) m.pick.moveTo(m.picks.get(switch_key));
-            },
-            .partition => {
-                m.disk_g = m.disk_total;
-                m.resetLayoutChoices();
-                m.lsel = 0;
-                m.s_anim = 0;
-                const dl = disks.sysDiskLayout(m.disk_dev);
-                m.existing = dl.parts;
-                m.gpt = dl.gpt;
-                m.bitlocker = dl.bitlocker;
-                m.resize_parts = &.{};
-                m.carve_part = -1;
-                m.carve_take_mib = 0;
-                if (eql(u8, m.picks.get("disk"), "alongside")) {
-                    // Every real partition is kept; reclaim is the probe's
-                    // verified failed-install debris, whose space is freed.
-                    m.kept = dl.parts;
-                    m.free_g = dl.free_g;
-                    m.reclaim = dl.leftovers;
-                    m.reclaim_g = 0;
-                    for (dl.leftovers) |p| m.reclaim_g += p.size;
-                    m.region_start = dl.region_start;
-                    m.region_end = dl.region_end;
-                    m.probe_verdict = dl.probe_verdict;
-                    m.probe_message = dl.probe_message;
-                    m.esp_kind = dl.esp_kind;
-                    m.existing_boot = dl.existing_boot;
-                    m.esp_count = dl.esp_count;
-                    m.esp_free_kib = dl.esp_free_kib;
-                    // When nothing free covers the install, pre-select the largest
-                    // shrinkable partition so that path is obvious.
-                    m.resize_parts = disks.probeResize(m.disk_dev);
-                    if (m.free_g + m.reclaim_g < min_root_gib + alongside_boot_gib) layout.selectDefaultCarve(m);
-                } else {
-                    m.kept = &.{};
-                    m.reclaim = &.{};
-                    m.reclaim_g = 0;
-                    m.free_g = 0;
-                    m.region_start = 0;
-                    m.region_end = 0;
-                    m.probe_verdict = "";
-                    m.probe_message = "";
-                    m.esp_kind = "";
-                    m.existing_boot = "";
-                    m.esp_free_kib = 0;
-                }
-                layout.clampSwapToLayout(m); // keep the default swap within the layout
-            },
-            .administrator, .root_account, .other_people => accounts.loadAccountsStep(m, s.key),
-            .custom_part => custom.loadCustom(m),
-            .fonts => fonts.loadFonts(m),
-            .net => {
-                m.net_online = net.netOnline();
-                m.net_stage = 0;
-                m.input = "";
-                // A bundled image needs no network, and scanning only waits on
-                // the radio.
-                if (!m.net_online and !net.hasOfflineRepo()) {
-                    m.pick = Picker.init(ssids(), true);
-                    m.pick.height = 5;
-                }
-            },
-            .input => {
-                // Returning to a text step shows what was entered before.
-                m.input = m.picks.get(s.key);
-                m.input_err = "";
-            },
-            .confirm, .info => {
-                m.input = "";
-                m.yes = false;
-                m.input_err = "";
-                m.enc_stage = 0;
-                m.pass1 = "";
-                m.enc_err = "";
-                m.wipe_stage = 0;
-                m.erase_input = "";
-                // Review needs the network only on a non-offline image.
-                if (eql(u8, s.key, "review")) m.net_online = net.netOnline();
-            },
-        }
-    }
-
-    /// Restores a multi-select step's main pick and extras into the picker.
-    pub fn setMulti(m: *Model) void {
-        const s = m.cur();
-        const mu = s.multi orelse return;
-        m.pick.setMulti(.{ .sel = m.picks.sel(s.key), .main_tag = mu.tag, .hint = mu.hint });
+        screen.load(m);
     }
 
     /// The keyboard's XKB layouts, main first, without repeats, in a (ui.fa
     /// when rendering).
     pub fn xkbLayouts(m: *const Model, a: std.mem.Allocator) []const xkb.Xkb {
         var out: std.ArrayList(xkb.Xkb) = .empty;
-        const extras = m.picks.extras("keyboard");
+        const extras = m.picks.extras(pickKey(.keyboard));
         outer: for (0..extras.len + 1) |i| {
-            const c = if (i == 0) def(m.picks.get("keyboard"), default_keymap) else extras[i - 1];
+            const c = if (i == 0) def(m.picks.get(pickKey(.keyboard)), default_keymap) else extras[i - 1];
             const x = xkb.xkbFromKeymap(c);
             for (out.items) |o| {
                 if (eql(u8, o.layout, x.layout) and eql(u8, o.variant, x.variant)) continue :outer;
@@ -574,7 +453,7 @@ pub const Model = struct {
     /// The XKB option that switches layouts; "" with a single layout.
     pub fn xkbOptions(m: *const Model) []const u8 {
         if (m.xkbLayouts(ui.fa).len < 2) return "";
-        return def(m.picks.get(switch_key), default_switch_key);
+        return def(m.picks.get(pickKey(.switch_key)), default_switch_key);
     }
 
     pub fn advance(m: *Model) void {
@@ -599,21 +478,15 @@ pub const Model = struct {
         }
     }
 
-    /// Opens the step `key`, used from Review to edit.
-    pub fn jumpTo(m: *Model, key: []const u8) void {
-        m.idx = flowIndex(m.flow, key) orelse return;
+    /// Opens step id, used from Review to edit.
+    pub fn jumpTo(m: *Model, id: StepId) void {
+        m.idx = stepIndex(m.flow, id) orelse return;
         m.loadStep();
     }
 
-    /// A custom install shows the partition pickers instead of the guided
-    /// layout; the switch key is asked only with two or more layouts.
+    /// Whether the flow visits step i (see each screen's `active`).
     pub fn stepActive(m: *const Model, i: usize) bool {
-        const key = m.flow[i].key;
-        if (eql(u8, key, switch_key)) return m.xkbOptions().len > 0;
-        const is_custom = eql(u8, m.picks.get("disk"), "custom");
-        if (eql(u8, key, "partitions")) return !is_custom;
-        if (eql(u8, key, "custom")) return is_custom;
-        return true;
+        return screen.active(m, m.flow[i]);
     }
 
     /// Applies a typing key to the field at dst.
@@ -632,23 +505,9 @@ pub const Model = struct {
     }
 };
 
-pub const ValidInput = struct { ok: bool, message: []const u8 = "" };
-
 /// 1-63 letters, digits and dashes, not starting or ending with a dash.
 pub fn isHostname(v: []const u8) bool {
     if (v.len == 0 or v.len > 63 or v[0] == '-' or v[v.len - 1] == '-') return false;
     for (v) |c| if (!std.ascii.isAlphanumeric(c) and c != '-') return false;
     return true;
-}
-
-/// Input validation for the text steps.
-pub fn validInput(key: []const u8, v: []const u8) ValidInput {
-    if (eql(u8, key, "hostname")) {
-        if (isHostname(v)) return .{ .ok = true };
-        return .{ .ok = false, .message = i18n.t("letters, digits, dashes, no leading or trailing dash") };
-    }
-    if (eql(u8, key, "username")) {
-        if (accounts.validateAccountName(v, &.{})) |err| return .{ .ok = false, .message = err };
-    }
-    return .{ .ok = true };
 }

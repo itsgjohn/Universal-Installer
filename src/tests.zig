@@ -5,6 +5,7 @@ test {
     _ = @import("arena_test.zig");
     _ = @import("backend_test.zig");
     _ = @import("done_test.zig");
+    _ = @import("flow_test.zig");
     _ = @import("fonts_test.zig");
     _ = @import("layout_test.zig");
     _ = @import("navigation_test.zig");

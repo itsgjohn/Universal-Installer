@@ -138,22 +138,22 @@ pub fn openCustomPicker(m: *Model, stage: Stage) void {
         item.* = .{ .key = p.path, .label = p.path, .hint = app.keep(partDescription(p)) };
         if (eql(u8, p.path, chosen)) cursor = @intCast(i);
     }
-    m.pick = model.Picker.init(items, true);
-    m.pick.height = ui.clamp(@intCast(items.len), 3, views.listRows(m));
-    m.pick.cursor = cursor;
-    m.pick.fixScroll();
+    m.screens.custom.pick = model.Picker.init(items, true);
+    m.screens.custom.pick.height = ui.clamp(@intCast(items.len), 3, views.listRows(m));
+    m.screens.custom.pick.cursor = cursor;
+    m.screens.custom.pick.fixScroll();
     m.custom.stage = stage;
 }
 
 pub fn customKey(m: *Model, k: []const u8) model.Cmd {
     const c = &m.custom;
     if (c.stage != .menu) {
-        if (eql(u8, k, "esc") and !m.pick.searching) {
+        if (eql(u8, k, "esc") and !m.screens.custom.pick.searching) {
             c.stage = .menu;
             return .none;
         }
-        if (m.pick.update(k)) |sel| {
-            const path = m.pick.items[sel].key;
+        if (m.screens.custom.pick.update(k)) |sel| {
+            const path = m.screens.custom.pick.items[sel].key;
             if (c.stage == .pick_efi) {
                 if (!eql(u8, path, c.efi)) c.format_efi = false;
                 c.efi = path;
@@ -183,7 +183,7 @@ pub fn customKey(m: *Model, k: []const u8) model.Cmd {
     } else if (eql(u8, k, "tab")) {
         if (customBlockReason(m).len > 0) return .none;
         const short = if (std.mem.startsWith(u8, c.root, "/dev/")) c.root["/dev/".len..] else c.root;
-        m.picks.put("custom", short);
+        m.picks.put(model.pickKey(.custom), short);
         m.advance();
     }
     return .none;
@@ -209,7 +209,7 @@ pub fn customBody(m: *const Model, inner: i64) []const u8 {
             i18n.t("Root partition (will be erased, Btrfs):")
         else
             i18n.t("EFI partition (mounted at /boot/efi):");
-        b.add(&.{ ui.fg(ui.c_text, ui.truncW(title, inner)), "\n", m.pick.view(inner, m.phase) });
+        b.add(&.{ ui.fg(ui.c_text, ui.truncW(title, inner)), "\n", m.screens.custom.pick.view(inner, m.phase) });
         return b.str();
     }
 

@@ -54,10 +54,11 @@ All sources are in `src/`.
 | Files | Contents |
 | --- | --- |
 | `main.zig`, `update.zig` | The event loop (keyboard, signals, timers, backend output) and what each event does. |
-| `model.zig`, `layout.zig`, `install.zig` | Wizard state, layout math, install stages and log. |
-| `ui.zig`, `banner.zig`, `picker.zig`, `views.zig`, `part_view.zig` | Palette and screens. `ui.product_name` is the product name; the block-art wordmarks in `banner.zig` spell it too. |
+| `model.zig`, `layout.zig`, `install.zig` | Wizard state, the step list (`model.steps`) and picks keys (`model.pickKey`), layout math, install stages and log. |
+| `screen.zig`, `screens/<id>.zig` | `StepId` and the dispatch to one file per wizard step (see Wizard steps). `screens/list.zig` and `common.zig` are shared helpers. |
+| `ui.zig`, `banner.zig`, `picker.zig`, `views.zig`, `part_view.zig` | Palette, widgets, the frame, rail and install screens, and the disk step bodies. `ui.product_name` is the product name; the block-art wordmarks in `banner.zig` spell it too. |
 | `custom.zig` | Custom partition screen, its validation and environment. |
-| `fonts.zig` | The Fonts step. |
+| `fonts.zig` | The Fonts step's logic and body. |
 | `lists.zig`, `xkb.zig` | Keymap, locale and time zone lists; XKB rules, the console to XKB mapping and the relaunch file. |
 | `disks.zig`, `net.zig`, `hardware.zig` | Disk and backend probes; Wi-Fi and connectivity; the hardware probe and reboot or power-off. |
 | `catalog.zig`, `strings.zig` | The font catalog parser; text helpers shared by the files above. |
@@ -75,6 +76,23 @@ the font catalog. `testdata/golden/` holds the frames and library outputs the
 tests compare against, first recorded from the Go version
 (`dev/goref/main.go` shows how). `dev/test-backend.sh` tests the backend's keep
 lists. `dev/gen-width-table.sh` regenerates `src/width_table.zig`.
+
+## Wizard steps
+
+Each step's behaviour is in `src/screens/<id>.zig`: how it loads, handles keys,
+draws its card and footer, when it is active, and its own fields (`State`, kept
+at `m.screens.<id>`). The header of `src/screen.zig` lists these and their
+defaults. A step shares data with others only through `m.picks` and the probe
+results on `Model`.
+
+To change a step, edit its file. To add one:
+
+1. `screen.zig`: add it to `StepId` and to the `Screen` switch.
+2. `screens/<id>.zig`: at least `icon`, `key`, `body` and `hints`.
+3. `model.zig`: add its entry to `steps()`, in flow order.
+4. `screens/review.zig`: add it to `review_order` and give it a row in `rows`.
+   Nothing checks this: a step left out has no Review row.
+5. If the backend needs the choice, add it in `install.zig`.
 
 ## Flow
 

@@ -114,7 +114,7 @@ test "custom env" {
         }
     }
     m.custom.format_efi = true;
-    m.wipe_stage = 2;
+    m.screens.review.wipe_stage = 2;
     env = install.installEnv(&m);
     try t.expect(h.envHas(env, "VOID_EFI_FORMAT=1"));
     try t.expect(h.envHas(env, "VOID_WIPE_CONFIRMED=1"));
@@ -136,8 +136,8 @@ test "the custom step replaces the layout step" {
     defer e.deinit();
     var m = h.strategy("custom");
     m.flow = model.steps();
-    const partitions = model.flowIndex(m.flow, "partitions").?;
-    const own = model.flowIndex(m.flow, "custom").?;
+    const partitions = model.stepIndex(m.flow, .partitions).?;
+    const own = model.stepIndex(m.flow, .custom).?;
     try t.expect(!m.stepActive(partitions) and m.stepActive(own));
     m.picks.put("disk", "whole");
     try t.expect(m.stepActive(partitions) and !m.stepActive(own));
@@ -254,7 +254,7 @@ fn customReview(root: []const u8) Model {
     var m = customModel(p1, root);
     m.state = .wizard;
     m.flow = model.steps();
-    m.yes = true;
+    m.screens.review.yes = true;
     m.w = 112;
     m.h = 42;
     h.atStep(&m, "review");
@@ -266,9 +266,9 @@ test "custom review demands ERASE" {
     defer e.deinit();
     var m = customReview(p3);
     try t.expectEqual(update.Cmd.none, update.onKey(&m, "enter"));
-    try t.expectEqual(1, m.wipe_stage);
+    try t.expectEqual(1, m.screens.review.wipe_stage);
     try t.expectEqual(model.State.wizard, m.state);
-    const body = h.stripSgr(views.reviewBody(&m, 72));
+    const body = h.reviewScreen(&m);
     for ([_][]const u8{ "custom partitions", p3, "kept, not formatted", "type ERASE" }) |want| {
         try h.expectContains(body, want);
     }
@@ -279,7 +279,7 @@ test "custom review refuses an invalid selection" {
     defer e.deinit();
     var m = customReview(p1);
     try t.expectEqual(update.Cmd.none, update.onKey(&m, "enter"));
-    try t.expectEqual(0, m.wipe_stage);
+    try t.expectEqual(0, m.screens.review.wipe_stage);
     try t.expectEqual(model.State.wizard, m.state);
 }
 
@@ -315,7 +315,7 @@ test "BIOS blocks and Secure Boot only notes" {
     var m = customReview(p3);
     m.hw_secure_boot = true;
     try t.expectEqualStrings("", layout.reviewBlockReason(&m));
-    try h.expectContains(h.stripSgr(views.reviewBody(&m, 72)), "Secure Boot is enabled");
+    try h.expectContains(h.reviewScreen(&m), "Secure Boot is enabled");
     m.hw_bios = true;
     try h.expectContains(layout.reviewBlockReason(&m), "UEFI-only");
     h.atStep(&m, "hardware");

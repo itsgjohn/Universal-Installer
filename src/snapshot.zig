@@ -10,6 +10,7 @@ const model = @import("model.zig");
 const fonts = @import("fonts.zig");
 const layout = @import("layout.zig");
 const views = @import("views.zig");
+const list = @import("screens/list.zig");
 const Model = model.Model;
 const Part = disks.Part;
 
@@ -33,13 +34,13 @@ pub fn mk(strategy: []const u8) Model {
     m.enter_pos = 1;
     m.state = .wizard;
     m.picks = .{};
-    m.picks.put("keyboard", model.default_keymap);
-    m.picks.put("locale", model.default_locale);
-    m.picks.put("timezone", model.default_timezone);
-    m.picks.put("disk", strategy);
-    m.picks.put("hostname", model.default_hostname);
+    m.picks.put(model.pickKey(.keyboard), model.default_keymap);
+    m.picks.put(model.pickKey(.locale), model.default_locale);
+    m.picks.put(model.pickKey(.timezone), model.default_timezone);
+    m.picks.put(model.pickKey(.disk), strategy);
+    m.picks.put(model.pickKey(.hostname), model.default_hostname);
     m.picks.put("username", "carlos");
-    m.picks.put("encryption", "none");
+    m.picks.put(model.pickKey(.encryption), "none");
     m.disk_dev = disk;
     m.disk_total = 476;
     m.disk_bytes = 512110190592;
@@ -57,12 +58,12 @@ pub fn mk(strategy: []const u8) Model {
 }
 
 /// Moves to a step without re-running its machine probes.
-fn at(m: *Model, key: []const u8) void {
-    m.idx = model.flowIndex(m.flow, key).?;
+fn at(m: *Model, id: model.StepId) void {
+    m.idx = model.stepIndex(m.flow, id).?;
 }
 
-fn load(m: *Model, key: []const u8) void {
-    at(m, key);
+fn load(m: *Model, id: model.StepId) void {
+    at(m, id);
     m.loadStep();
     m.enter_pos = 1;
 }
@@ -79,7 +80,7 @@ fn show(out: *std.Io.Writer, title: []const u8, m: *const Model) !void {
 
 fn customModel() Model {
     var c = mk("custom");
-    at(&c, "custom");
+    at(&c, .custom);
     c.custom = .{ .disk = disk, .parts = snapshotParts() };
     return c;
 }
@@ -95,7 +96,7 @@ fn readyModel() Model {
 /// Alongside, taking space from an existing partition.
 fn carveModel() Model {
     var c = mk("alongside");
-    at(&c, "partitions");
+    at(&c, .partitions);
     c.disk_dev = disk;
     c.disk_total = 931;
     c.disk_g = 931;
@@ -130,58 +131,56 @@ pub fn run(out: *std.Io.Writer) !void {
     m.state = .welcome;
     try show(out, "welcome", &m);
 
-    for ([_][]const u8{ "keyboard", "locale", "timezone" }) |key| {
+    for ([_]model.StepId{ .keyboard, .locale, .timezone }) |id| {
         m = mk("whole");
-        load(&m, key);
-        try show(out, key, &m);
+        load(&m, id);
+        try show(out, @tagName(id), &m);
     }
 
     // Multi-select: a main pick plus ticked extras, floated to the top.
     m = mk("whole");
-    m.picks.putSel("keyboard", .{ .main = "de", .extras = &.{ "us", "fr" } });
-    load(&m, "keyboard");
-    m.pick.cursor = 3;
+    m.picks.putSel(model.pickKey(.keyboard), .{ .main = "de", .extras = &.{ "us", "fr" } });
+    load(&m, .keyboard);
+    m.screens.keyboard.pick.cursor = 3;
     try show(out, "keyboard: extra layouts ticked", &m);
-    load(&m, model.switch_key);
+    load(&m, .switch_key);
     try show(out, "keyboard: switch key", &m);
 
     m = mk("whole");
-    m.picks.putSel("locale", .{ .main = "de_DE.UTF-8", .extras = &.{ "en_US.UTF-8", "fr_FR.UTF-8" } });
-    load(&m, "locale");
+    m.picks.putSel(model.pickKey(.locale), .{ .main = "de_DE.UTF-8", .extras = &.{ "en_US.UTF-8", "fr_FR.UTF-8" } });
+    load(&m, .locale);
     // This machine lists no locales; use a fixed few.
-    m.pick = model.Picker.init(&.{
+    list.For(.locale).loadItems(&m, &.{
         .{ .key = "en_GB.UTF-8", .label = "en_GB.UTF-8" }, .{ .key = "en_US.UTF-8", .label = "en_US.UTF-8" },
         .{ .key = "de_DE.UTF-8", .label = "de_DE.UTF-8" }, .{ .key = "es_ES.UTF-8", .label = "es_ES.UTF-8" },
         .{ .key = "fr_FR.UTF-8", .label = "fr_FR.UTF-8" }, .{ .key = "it_IT.UTF-8", .label = "it_IT.UTF-8" },
-    }, false);
-    m.pick.height = views.listRows(&m);
-    m.setMulti();
+    }, &.{});
     try show(out, "locale: extra languages ticked", &m);
 
     // Fonts: the catalog's starting defaults, then a Japanese extra locale
     // (its CJK fonts start ticked), a new mono default and a refused key.
     m = mk("whole");
-    load(&m, "fonts");
+    load(&m, .fonts);
     try show(out, "fonts", &m);
     m = mk("whole");
-    m.picks.putSel("locale", .{ .main = m.picks.get("locale"), .extras = &.{"ja_JP.UTF-8"} });
-    load(&m, "fonts");
-    m.pick.moveTo("Fira Code");
+    m.picks.putSel(model.pickKey(.locale), .{ .main = m.picks.get(model.pickKey(.locale)), .extras = &.{"ja_JP.UTF-8"} });
+    load(&m, .fonts);
+    m.screens.fonts.pick.moveTo("Fira Code");
     fonts.fontsKey(&m, "m");
-    m.pick.moveTo("Noto Sans CJK JP");
+    m.screens.fonts.pick.moveTo("Noto Sans CJK JP");
     fonts.fontsKey(&m, "r");
     try show(out, "fonts: Japanese kept, mono default changed", &m);
 
     m = mk("whole");
-    at(&m, "network");
+    at(&m, .network);
     try show(out, "network: connected", &m);
     m.net_online = false;
-    m.pick = model.Picker.init(model.ssids(), true);
-    m.pick.height = 5;
+    m.screens.network.pick = model.Picker.init(model.ssids(), true);
+    m.screens.network.pick.height = 5;
     try show(out, "network: offline (Wi-Fi)", &m);
 
     m = mk("whole");
-    at(&m, "hardware");
+    at(&m, .hardware);
     try show(out, "hardware: detected", &m);
     m.hw_secure_boot = true;
     try show(out, "hardware: Secure Boot note", &m);
@@ -189,13 +188,13 @@ pub fn run(out: *std.Io.Writer) !void {
     m.hw_fw = "BIOS · bare metal";
     try show(out, "hardware: BIOS blocked", &m);
     m = mk("whole");
-    at(&m, "hardware");
+    at(&m, .hardware);
     m.hw_ok = false;
     try show(out, "hardware: not detected (graceful fallback)", &m);
 
     m = mk("whole");
-    at(&m, "diskpick");
-    m.pick = model.Picker.init(&.{
+    at(&m, .diskpick);
+    m.screens.diskpick.pick = model.Picker.init(&.{
         .{ .key = disk, .label = disk, .hint = "linux + 2 more · 476.9 GiB (512 GB) · Samsung SSD · NVME SSD" },
         .{ .key = "/dev/sda", .label = "/dev/sda", .hint = "empty · 931.5 GiB (1000 GB) · WDC · SATA HDD" },
     }, true);
@@ -211,16 +210,14 @@ pub fn run(out: *std.Io.Writer) !void {
     };
     for (strategies) |s| {
         m = mk("");
-        at(&m, "disk");
+        at(&m, .disk);
         const choices = model.diskStrategyChoices(s.dl);
-        m.pick = model.Picker.init(choices.items, true);
-        m.pick.disabled = choices.disabled;
-        m.pick.height = views.listRows(&m);
+        list.For(.disk).loadItems(&m, choices.items, choices.disabled);
         try show(out, s.title, &m);
     }
 
     m = mk("whole");
-    at(&m, "partitions");
+    at(&m, .partitions);
     m.disk_g = m.disk_total;
     m.esp_g = 1;
     m.swap_g = 16;
@@ -248,15 +245,13 @@ pub fn run(out: *std.Io.Writer) !void {
     try show(out, "custom partition: format EFI on", &m);
 
     m = readyModel();
-    at(&m, "review");
+    at(&m, .review);
     try show(out, "review: custom", &m);
-    m.yes = true;
-    m.wipe_stage = 1;
-    m.erase_input = "ERA";
+    m.screens.review = .{ .yes = true, .wipe_stage = 1, .erase_input = "ERA" };
     try show(out, "review: custom, typing ERASE", &m);
 
     m = mk("whole");
-    at(&m, "review");
+    at(&m, .review);
     m.disk_g = m.disk_total;
     m.esp_g = 1;
     m.swap_g = 16;
@@ -265,27 +260,27 @@ pub fn run(out: *std.Io.Writer) !void {
     try show(out, "review: whole disk, Secure Boot note", &m);
 
     m = mk("whole");
-    at(&m, "review");
+    at(&m, .review);
     m.disk_g = m.disk_total;
     m.esp_g = 1;
     m.swap_g = 16;
-    m.picks.putSel("keyboard", .{ .main = "de", .extras = &.{"us"} });
-    m.picks.put(model.switch_key, "grp:alt_shift_toggle");
-    m.picks.putSel("locale", .{ .main = "de_DE.UTF-8", .extras = &.{ "en_US.UTF-8", "ja_JP.UTF-8" } });
+    m.picks.putSel(model.pickKey(.keyboard), .{ .main = "de", .extras = &.{"us"} });
+    m.picks.put(model.pickKey(.switch_key), "grp:alt_shift_toggle");
+    m.picks.putSel(model.pickKey(.locale), .{ .main = "de_DE.UTF-8", .extras = &.{ "en_US.UTF-8", "ja_JP.UTF-8" } });
     try show(out, "review: extra layouts, languages and fonts", &m);
 
     m = carveModel();
     try show(out, "alongside: layout carving 120 GiB", &m);
     m = carveModel();
-    at(&m, "review");
+    at(&m, .review);
     try show(out, "alongside: review (shared ESP, no erase)", &m);
 
     m = mk("whole");
-    load(&m, "hostname");
+    load(&m, .hostname);
     try show(out, "hostname", &m);
 
     m = mk("whole");
-    load(&m, "administrator");
+    load(&m, .administrator);
     m.accounts.admin_name = "carlos";
     m.accounts.admin_full_name = "Carlos Rivera";
     m.accounts.admin_field = 2;
@@ -293,7 +288,7 @@ pub fn run(out: *std.Io.Writer) !void {
     try show(out, "administrator account", &m);
 
     m = mk("whole");
-    load(&m, "root-account");
+    load(&m, .root_account);
     try show(out, "root account (locked, recommended)", &m);
 
     m = mk("whole");
@@ -301,14 +296,14 @@ pub fn run(out: *std.Io.Writer) !void {
         .{ .name = "alex", .role = accounts.role_admin },
         .{ .name = "jo", .role = accounts.role_standard },
     };
-    load(&m, "other-people");
+    load(&m, .other_people);
     try show(out, "other people", &m);
 
     m = mk("whole");
-    load(&m, "encryption");
+    load(&m, .encryption);
     try show(out, "disk encryption", &m);
-    m.enc_stage = 1;
-    m.input = "secret";
+    m.screens.encryption.stage = 1;
+    m.screens.encryption.input = "secret";
     try show(out, "disk encryption: passphrase", &m);
 
     m = mk("whole");

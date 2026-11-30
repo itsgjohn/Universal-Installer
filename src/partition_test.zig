@@ -12,6 +12,7 @@ const update = @import("update.zig");
 const h = @import("testing.zig");
 const layout = @import("layout.zig");
 const views = @import("views.zig");
+const review = @import("screens/review.zig");
 const Model = h.Model;
 const Part = h.Part;
 
@@ -213,7 +214,7 @@ const one_part: []const Part = &.{.{ .dev = "/dev/vda1", .size = 1 }};
 fn wiping(stage: u8) Model {
     var m = h.strategy("whole");
     m.existing = one_part;
-    m.wipe_stage = stage;
+    m.screens.review.wipe_stage = stage;
     return m;
 }
 
@@ -258,7 +259,7 @@ test "a first alongside run omits reclaim" {
     const e = h.Env.init();
     defer e.deinit();
     var m = h.strategy("alongside");
-    m.wipe_stage = 2;
+    m.screens.review.wipe_stage = 2;
     try t.expect(!hasReclaim(m));
 }
 
@@ -266,7 +267,7 @@ test "an alongside retry arms reclaim" {
     const e = h.Env.init();
     defer e.deinit();
     var m = h.strategy("alongside");
-    m.wipe_stage = 2;
+    m.screens.review.wipe_stage = 2;
     m.retried = true;
     try t.expect(hasReclaim(m));
 }
@@ -400,12 +401,12 @@ test "the reclaim token only at stage 2 of alongside" {
         var m = h.strategy("alongside");
         m.reclaim = leftover;
         m.reclaim_g = 30;
-        m.wipe_stage = stage;
+        m.screens.review.wipe_stage = stage;
         try t.expectEqual(stage == 2, hasReclaim(m));
         try t.expect(!hasWipe(m));
     }
     var none = h.strategy("alongside");
-    none.wipe_stage = 2;
+    none.screens.review.wipe_stage = 2;
     try t.expect(!hasReclaim(none));
     try t.expect(hasWipe(wiping(2)));
     try t.expect(!hasReclaim(wiping(2)));
@@ -466,14 +467,14 @@ test "BitLocker warning on review" {
     m.gpt = true;
     m.bitlocker = true;
     m.net_online = true;
-    try h.expectContains(views.reviewBody(&m, 72), "BitLocker");
-    try h.expectContains(views.reviewBody(&m, 72), "recovery key");
+    try h.expectContains(h.reviewScreen(&m), "BitLocker");
+    try h.expectContains(h.reviewScreen(&m), "recovery key");
     m.bitlocker = false;
-    try t.expect(!h.contains(views.reviewBody(&m, 72), "BitLocker"));
+    try t.expect(!h.contains(h.reviewScreen(&m), "BitLocker"));
     var whole = h.strategy("whole");
     whole.bitlocker = true;
     whole.net_online = true;
-    try t.expect(!h.contains(views.reviewBody(&whole, 72), "BitLocker"));
+    try t.expect(!h.contains(h.reviewScreen(&whole), "BitLocker"));
 }
 
 test "unescape lsblk values" {
@@ -538,7 +539,7 @@ fn reviewWipeModel() Model {
     var m = h.strategy("whole");
     m.flow = model.steps();
     m.existing = &.{ .{ .dev = "/dev/vda1" }, .{ .dev = "/dev/vda2" } };
-    m.yes = true;
+    m.screens.review.yes = true;
     m.net_online = true; // the gate is about ERASE, not connectivity
     h.atStep(&m, "review");
     return m;
@@ -551,8 +552,8 @@ test "the review wipe gate enters the confirm stage" {
     defer e.deinit();
     var m = reviewWipeModel();
     try t.expectEqual(update.Cmd.none, update.onKey(&m, "enter"));
-    try t.expectEqual(1, m.wipe_stage);
-    try t.expectEqualStrings("", m.erase_input);
+    try t.expectEqual(1, m.screens.review.wipe_stage);
+    try t.expectEqualStrings("", m.screens.review.erase_input);
 }
 
 // While typing, every key extends the word; the Yes/No toggle and the row
@@ -561,32 +562,32 @@ test "the review wipe gate accepts ERASE typing" {
     const e = h.Env.init();
     defer e.deinit();
     var m = reviewWipeModel();
-    m.wipe_stage = 1;
+    m.screens.review.wipe_stage = 1;
     for ([_][]const u8{ "E", "R", "A", "S", "E" }) |k| _ = update.onKey(&m, k);
-    try t.expectEqualStrings("ERASE", m.erase_input);
-    try t.expectEqual(1, m.wipe_stage);
-    try t.expect(m.yes);
+    try t.expectEqualStrings("ERASE", m.screens.review.erase_input);
+    try t.expectEqual(1, m.screens.review.wipe_stage);
+    try t.expect(m.screens.review.yes);
 }
 
 test "esc cancels the review wipe gate" {
     const e = h.Env.init();
     defer e.deinit();
     var m = reviewWipeModel();
-    m.wipe_stage = 1;
-    m.erase_input = "ERA";
+    m.screens.review.wipe_stage = 1;
+    m.screens.review.erase_input = "ERA";
     _ = update.onKey(&m, "esc");
-    try t.expectEqual(0, m.wipe_stage);
-    try t.expectEqualStrings("", m.erase_input);
+    try t.expectEqual(0, m.screens.review.wipe_stage);
+    try t.expectEqualStrings("", m.screens.review.erase_input);
 }
 
 test "enter without ERASE does not launch" {
     const e = h.Env.init();
     defer e.deinit();
     var m = reviewWipeModel();
-    m.wipe_stage = 1;
-    m.erase_input = "DELETE";
+    m.screens.review.wipe_stage = 1;
+    m.screens.review.erase_input = "DELETE";
     try t.expectEqual(update.Cmd.none, update.onKey(&m, "enter"));
-    try t.expectEqual(1, m.wipe_stage);
+    try t.expectEqual(1, m.screens.review.wipe_stage);
 }
 
 // Not in the Go suite: the exact word does launch, and the token reaches the
@@ -595,8 +596,8 @@ test "enter with ERASE launches with the token" {
     const e = h.Env.init();
     defer e.deinit();
     var m = reviewWipeModel();
-    m.wipe_stage = 1;
-    m.erase_input = "erase";
+    m.screens.review.wipe_stage = 1;
+    m.screens.review.erase_input = "erase";
     try t.expectEqual(update.Cmd.start_install, update.onKey(&m, "enter"));
     try t.expectEqual(model.State.install, m.state);
     try t.expect(h.envHas(install.installEnv(&m), "VOID_WIPE_CONFIRMED=1"));
@@ -608,7 +609,7 @@ fn reviewReclaimModel() Model {
     m.gpt = true;
     m.reclaim = &.{.{ .dev = "previous Void", .size = 30, .reclaim = true }};
     m.reclaim_g = 30;
-    m.yes = true;
+    m.screens.review.yes = true;
     m.net_online = true;
     h.atStep(&m, "review");
     return m;
@@ -621,7 +622,7 @@ test "the review reclaim gate enters the confirm stage" {
     defer e.deinit();
     var m = reviewReclaimModel();
     try t.expectEqual(update.Cmd.none, update.onKey(&m, "enter"));
-    try t.expectEqual(1, m.wipe_stage);
+    try t.expectEqual(1, m.screens.review.wipe_stage);
 }
 
 // Enter on the default No once quit and threw the session away; now it edits the
@@ -630,10 +631,10 @@ test "enter on No in review edits the first row" {
     const e = h.Env.init();
     defer e.deinit();
     var m = reviewWipeModel();
-    m.yes = false;
+    m.screens.review.yes = false;
     try t.expectEqual(update.Cmd.none, update.onKey(&m, "enter"));
     try t.expect(m.state != .install);
-    try t.expectEqual(0, m.wipe_stage);
+    try t.expectEqual(0, m.screens.review.wipe_stage);
     try t.expectEqualStrings("keyboard", m.cur().key);
 }
 
@@ -644,19 +645,19 @@ test "review's cursor edits every step, past the ninth too" {
         var probe = h.strategy(strategy);
         probe.picks.putSel("keyboard", .{ .main = "us", .extras = &.{"de"} });
         probe.flow = model.steps();
-        const keys = views.reviewTargets(&probe);
+        const ids = review.targets(&probe);
         // Every active step but Review itself has a row.
-        try t.expectEqual(views.activeTotal(&probe) - 1, @as(i64, @intCast(keys.len)));
-        for (keys, 0..) |key, n| {
+        try t.expectEqual(views.activeTotal(&probe) - 1, @as(i64, @intCast(ids.len)));
+        for (ids, 0..) |id, n| {
             var m = probe;
             m.state = .wizard;
             h.atStep(&m, "review");
-            m.yes = true;
+            m.screens.review.yes = true;
             for (0..n) |i| _ = update.onKey(&m, if (i % 2 == 0) "down" else "j");
-            if (n > 0) try t.expect(!m.yes); // moving returns to No
-            m.yes = false;
+            if (n > 0) try t.expect(!m.screens.review.yes); // moving returns to No
+            m.screens.review.yes = false;
             _ = update.onKey(&m, "enter");
-            try t.expectEqualStrings(key, m.cur().key);
+            try t.expectEqual(id, m.cur().id);
         }
     }
 }
@@ -665,17 +666,17 @@ test "review's cursor stops at both ends and survives an edit" {
     const e = h.Env.init();
     defer e.deinit();
     var m = reviewWipeModel();
-    m.yes = false;
+    m.screens.review.yes = false;
     _ = update.onKey(&m, "k");
-    try t.expectEqualStrings("keyboard", views.reviewSelected(&m).?);
+    try t.expectEqual(.keyboard, review.selected(&m).?);
     for (0..40) |_| _ = update.onKey(&m, "down");
-    try t.expectEqualStrings("partitions", views.reviewSelected(&m).?);
+    try t.expectEqual(.partitions, review.selected(&m).?);
     _ = update.onKey(&m, "up");
     _ = update.onKey(&m, "enter");
     try t.expectEqualStrings("encryption", m.cur().key);
     h.atStep(&m, "review");
     m.loadStep();
-    try t.expectEqualStrings("encryption", views.reviewSelected(&m).?);
+    try t.expectEqual(.encryption, review.selected(&m).?);
     // Digits no longer jump anywhere.
     _ = update.onKey(&m, "1");
     try t.expectEqualStrings("review", m.cur().key);
@@ -690,10 +691,10 @@ test "the SSID resolves from the picker items" {
     var m: Model = .{ .flow = model.steps() };
     h.atStep(&m, "network");
     m.net_online = false;
-    m.net_stage = 0;
-    m.pick = model.Picker.init(&.{ .{ .key = "Alpha", .label = "Alpha" }, .{ .key = "Beta Net", .label = "Beta Net" } }, true);
-    m.pick.cursor = 1;
+    const st = &m.screens.network;
+    st.pick = model.Picker.init(&.{ .{ .key = "Alpha", .label = "Alpha" }, .{ .key = "Beta Net", .label = "Beta Net" } }, true);
+    st.pick.cursor = 1;
     _ = update.onKey(&m, "enter");
-    try t.expectEqualStrings("Beta Net", m.net_ssid);
-    try t.expectEqual(1, m.net_stage);
+    try t.expectEqualStrings("Beta Net", st.ssid);
+    try t.expectEqual(1, st.stage);
 }

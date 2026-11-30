@@ -7,19 +7,13 @@
 const std = @import("std");
 const app = @import("app.zig");
 const i18n = @import("i18n.zig");
-const disks = @import("disks.zig");
-const net = @import("net.zig");
-const xkb = @import("xkb.zig");
 const banner = @import("banner.zig");
 const install = @import("install.zig");
 const model = @import("model.zig");
-const picker = @import("picker.zig");
 const ui = @import("ui.zig");
-const accounts = @import("accounts.zig");
 const custom = @import("custom.zig");
-const fonts = @import("fonts.zig");
 const layout = @import("layout.zig");
-const views = @import("views.zig");
+const screen = @import("screen.zig");
 const Model = model.Model;
 
 const eql = std.mem.eql;
@@ -48,7 +42,7 @@ pub const Cmd = union(enum) {
 pub fn tickMs(m: *const Model) i64 {
     const fast = switch (m.state) {
         .intro, .transition, .install => true,
-        .wizard => m.enter_pos < 0.99 or m.cur().kind == .partition,
+        .wizard => m.enter_pos < 0.99 or m.cur().id == .partitions,
         else => false,
     };
     return if (fast) 33 else 80;
@@ -63,7 +57,7 @@ pub fn update(m: *Model, msg: Msg) Cmd {
         .resize => |r| {
             m.w = r.w;
             m.h = r.h;
-            if (m.cur().kind == .select or m.cur().kind == .fonts) m.pick.height = views.listRows(m);
+            screen.resize(m);
         },
         .frame => frame(m),
         .cfdisk_done => |err| {
@@ -119,7 +113,7 @@ fn frame(m: *Model) void {
             const s = m.enter_spr.update(m.enter_pos, m.enter_vel, 1.0);
             m.enter_pos = s.pos;
             m.enter_vel = s.vel;
-            if (m.cur().kind == .partition) {
+            if (m.cur().id == .partitions) {
                 const rows = layout.layoutRows(m);
                 var target = m.s_anim;
                 const r = rows[@intCast(m.lsel)];
@@ -149,7 +143,7 @@ fn toTransition(m: *Model) void {
 }
 
 /// Puts the model in the install state; the loop then starts the backend.
-fn beginInstall(m: *Model) Cmd {
+pub fn beginInstall(m: *Model) Cmd {
     m.state = .install;
     m.install_at = 0;
     m.install_log = .empty;
@@ -233,13 +227,7 @@ pub fn onKey(m: *Model, k: []const u8) Cmd {
         .none, .wizard => {},
     }
 
-    const s = m.cur();
-    const typing = s.kind == .input or ((s.kind == .select or s.kind == .fonts) and m.pick.searching) or
-        (s.kind == .custom_part and m.custom.stage != .menu) or
-        (s.kind == .confirm and eql(u8, s.key, "encryption") and m.enc_stage > 0) or
-        (s.kind == .confirm and eql(u8, s.key, "review") and m.wipe_stage > 0) or
-        (s.kind == .net and m.net_stage == 1) or accounts.accountsTyping(m);
-    if (!typing) {
+    if (!screen.typing(m)) {
         if (eql(u8, k, "?")) {
             m.help = true;
             return .none;
@@ -250,221 +238,5 @@ pub fn onKey(m: *Model, k: []const u8) Cmd {
             return .none;
         }
     }
-
-    switch (s.kind) {
-        .administrator => accounts.adminAccountKey(m, k),
-        .root_account => accounts.rootAccountKey(m, k),
-        .other_people => accounts.otherPeopleKey(m, k),
-        .custom_part => return switch (custom.customKey(m, k)) {
-            .none => .none,
-            .cfdisk => |disk| .{ .cfdisk = disk },
-        },
-        .select => if (m.pick.update(k)) |sel| {
-            // Commit from the picker's own list, never s.items: loadStep swaps
-            // per-disk items into the picker only, and committing the step's
-            // static list once stored "whole" for a displayed "alongside".
-            const item = m.pick.items[sel];
-            m.picks.putSel(s.key, if (m.pick.multi) |mu| mu.sel else .{ .main = item.key });
-            if (eql(u8, s.key, "diskpick")) {
-                m.disk_dev = item.key;
-                m.disk_total = disks.sysDiskSize(m.disk_dev);
-                m.disk_bytes = disks.sysDiskBytes(m.disk_dev);
-            }
-            if (eql(u8, s.key, "keyboard")) return finishKeyboard(m);
-            m.advance();
-        },
-        .net => netKey(m, k),
-        .fonts => fonts.fontsKey(m, k),
-        .input => {
-            if (eql(u8, k, "esc")) {
-                // Input steps count as typing, so the global esc is skipped.
-                m.input_err = "";
-                m.input = "";
-                m.back();
-            } else if (eql(u8, k, "enter")) {
-                const v = if (m.input.len == 0) s.deflt else m.input;
-                const valid = model.validInput(s.key, v);
-                if (!valid.ok) {
-                    m.input_err = valid.message; // block advance on invalid input
-                    return .none;
-                }
-                m.input_err = "";
-                m.picks.put(s.key, v);
-                m.advance();
-            } else {
-                m.input_err = "";
-                m.editInput(k, &m.input);
-            }
-        },
-        .confirm => return confirmKey(m, s, k),
-        .partition => layout.partKey(m, k),
-        .info => if (eql(u8, k, "enter") and !views.biosBlocked(m)) m.advance(),
-    }
-    return .none;
-}
-
-/// Applies the main layout and moves on. The graphical session instead
-/// relaunches cage under it; the extras ride along in the relaunch file.
-fn finishKeyboard(m: *Model) Cmd {
-    const main = m.picks.get("keyboard");
-    if (xkb.keymapRelaunch(main, m.picks.extras("keyboard"), m.xkbOptions())) return .quit;
-    xkb.applyKeymap(main);
-    m.advance();
-    return .none;
-}
-
-fn netKey(m: *Model, k: []const u8) void {
-    // An offline image is as ready as a connected one: netBody shows the "no
-    // network needed, enter to continue" card for it.
-    if (m.net_online or net.hasOfflineRepo()) {
-        if (eql(u8, k, "enter")) {
-            m.picks.put("network", if (net.hasOfflineRepo()) "offline" else "online");
-            m.advance();
-        }
-    } else if (m.net_stage == 1) { // Wi-Fi passphrase entry
-        if (eql(u8, k, "esc")) {
-            m.net_stage = 0;
-            m.input = "";
-            m.net_err = "";
-        } else if (eql(u8, k, "enter")) {
-            // Require a real connection and a live probe; a wrong passphrase
-            // must not march on to an install with no network.
-            if (net.wifiConnect(m.net_ssid, m.input) and net.netOnline()) {
-                m.net_online = true;
-                m.picks.put("network", "wifi");
-                m.input = "";
-                m.net_err = "";
-                m.advance();
-            } else {
-                m.input = "";
-                m.net_err = i18n.t("could not connect (wrong passphrase?)");
-            }
-        } else {
-            m.net_err = "";
-            m.editInput(k, &m.input);
-        }
-    } else if (eql(u8, k, "r") and !m.pick.searching) {
-        m.net_online = net.netOnline();
-        if (!m.net_online) {
-            m.pick = model.Picker.init(model.ssids(), true);
-            m.pick.height = 5;
-        }
-    } else if (m.pick.update(k)) |sel| {
-        // Resolve from the picker's own items: a rescan can reorder the list.
-        if (sel < m.pick.items.len) m.net_ssid = m.pick.items[sel].key;
-        m.net_stage = 1;
-        m.input = "";
-        m.net_err = "";
-    }
-}
-
-fn confirmKey(m: *Model, s: model.Step, k: []const u8) Cmd {
-    if (eql(u8, s.key, "encryption") and m.enc_stage > 0) { // passphrase entry
-        if (eql(u8, k, "esc")) {
-            m.enc_stage = 0;
-            m.input = "";
-            m.enc_err = "";
-            return .none;
-        }
-        m.editInput(k, &m.input);
-        if (eql(u8, k, "enter")) {
-            if (m.enc_stage == 1) {
-                if (m.input.len == 0) {
-                    m.enc_err = i18n.t("passphrase cannot be empty");
-                } else {
-                    m.pass1 = m.input;
-                    m.input = "";
-                    m.enc_stage = 2;
-                    m.enc_err = "";
-                }
-            } else if (!eql(u8, m.input, m.pass1)) { // confirm
-                m.pass1 = "";
-                m.input = "";
-                m.enc_stage = 1;
-                m.enc_err = i18n.t("did not match, try again");
-            } else {
-                m.luks_pass = m.pass1;
-                m.picks.put("encryption", "LUKS");
-                m.pass1 = "";
-                m.input = "";
-                m.enc_stage = 0;
-                m.advance();
-            }
-        }
-        return .none;
-    }
-
-    // Review's typed "ERASE" gate: Enter with the word launches the install
-    // (installEnv then carries the token); esc cancels the prompt.
-    if (eql(u8, s.key, "review") and m.wipe_stage == 1) {
-        if (eql(u8, k, "esc")) {
-            m.wipe_stage = 0;
-            m.erase_input = "";
-        } else if (eql(u8, k, "backspace")) {
-            if (m.erase_input.len > 0) m.erase_input = m.erase_input[0 .. m.erase_input.len - 1];
-        } else if (eql(u8, k, "enter")) {
-            if (std.ascii.eqlIgnoreCase(m.erase_input, "ERASE") and layout.reviewBlockReason(m).len == 0) {
-                m.wipe_stage = 2;
-                return beginInstall(m);
-            }
-        } else if (picker.isChar(k)) {
-            m.erase_input = app.join(&.{ m.erase_input, k });
-        }
-        return .none;
-    }
-
-    const review = eql(u8, s.key, "review");
-    if (review and isAny(k, &.{ "up", "k", "down", "j" })) {
-        moveReview(m, if (isAny(k, &.{ "up", "k" })) -1 else 1);
-    } else if (isAny(k, &.{ "left", "right", "h", "l", "tab" })) {
-        m.yes = !m.yes;
-    } else if (eql(u8, k, "y")) {
-        m.yes = true;
-    } else if (eql(u8, k, "n")) {
-        m.yes = false;
-    } else if (eql(u8, k, "enter")) {
-        if (eql(u8, s.key, "encryption")) {
-            if (m.yes) {
-                m.enc_stage = 1; // collect a passphrase
-                m.input = "";
-                m.enc_err = "";
-            } else {
-                m.picks.put("encryption", "none");
-                m.advance();
-            }
-        } else if (review and !m.yes) {
-            // No selected: Enter edits the row under the cursor.
-            if (views.reviewSelected(m)) |key| m.jumpTo(key);
-        } else if (m.yes) {
-            // Never start without a committed strategy (the backend would fail
-            // closed on an empty one anyway).
-            const strat = m.picks.get("disk");
-            if (!eql(u8, strat, "whole") and !eql(u8, strat, "alongside") and !eql(u8, strat, "custom")) return .none;
-            // Hard blocks (BIOS boot, no package source, invalid custom
-            // selection): reviewBody shows the reason.
-            if (eql(u8, s.key, "review") and layout.reviewBlockReason(m).len > 0) return .none;
-            // A destructive step needs the typed "ERASE" first.
-            if (layout.needsEraseAck(m)) {
-                m.wipe_stage = 1;
-                m.erase_input = "";
-                return .none;
-            }
-            return beginInstall(m);
-        }
-    }
-    return .none;
-}
-
-/// Moves Review's cursor and returns the buttons to No, so Enter edits the row
-/// moved to.
-fn moveReview(m: *Model, d: i64) void {
-    const keys = views.reviewTargets(m);
-    if (keys.len == 0) return;
-    const cur = views.reviewSelected(m).?;
-    var i: i64 = 0;
-    for (keys, 0..) |key, n| if (eql(u8, key, cur)) {
-        i = @intCast(n);
-    };
-    m.review_sel = keys[@intCast(ui.clamp(i + d, 0, @as(i64, @intCast(keys.len)) - 1))];
-    m.yes = false;
+    return screen.key(m, k);
 }

@@ -25,7 +25,7 @@ test "the stub backend runs every stage" {
     app.paths.runtime_dir = e.dir;
     var m = custom_test.customModel(p1, p3);
     m.state = .install;
-    m.wipe_stage = 2;
+    m.screens.review.wipe_stage = 2;
     const hash = app.keep(&(try password.hashPassword("hunter2")));
     m.pw_hash = hash;
     m.luks_pass = "open sesame";

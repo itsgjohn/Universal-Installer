@@ -22,7 +22,7 @@ test "esc goes back from text steps" {
     for ([_][]const u8{ "hostname", "administrator" }) |key| {
         var m = wizardAt(key);
         try t.expect(m.idx > 0);
-        if (std.mem.eql(u8, key, "hostname")) m.input = "typed" else m.accounts.admin_name = "typed";
+        if (std.mem.eql(u8, key, "hostname")) m.screens.hostname.input = "typed" else m.accounts.admin_name = "typed";
         const before = m.idx;
         _ = update.onKey(&m, "esc");
         try t.expect(m.idx < before);
@@ -49,7 +49,7 @@ test "an input step still types" {
     const before = m.idx;
     _ = update.onKey(&m, "a");
     try t.expectEqual(before, m.idx);
-    try t.expectEqualStrings("a", m.input);
+    try t.expectEqualStrings("a", m.screens.hostname.input);
 }
 
 // Returning to a text step shows what was entered before.
@@ -60,7 +60,7 @@ test "an input step restores its value on back" {
     m.picks.put("hostname", "box");
     h.atStep(&m, "hostname");
     m.loadStep();
-    try t.expectEqualStrings("box", m.input);
+    try t.expectEqualStrings("box", m.screens.hostname.input);
 }
 
 // pickcommit_test.go. loadStep swaps the per-disk strategies into the picker
@@ -82,7 +82,7 @@ test "select commits the displayed item" {
     });
     try t.expect(swapped.len >= 2);
     try t.expectEqualStrings("alongside", swapped[0].key);
-    m.pick = model.Picker.init(swapped, true);
+    m.screens.disk.pick = model.Picker.init(swapped, true);
     _ = update.onKey(&m, "enter");
     try t.expectEqualStrings("alongside", m.picks.get("disk"));
 }
@@ -96,7 +96,7 @@ test "a strategy number commits the displayed choice" {
     m.h = 42;
     m.enter_pos = 1;
     h.atStep(&m, "disk");
-    m.pick = model.Picker.init(model.diskStrategiesFor(.{}), true);
+    m.screens.disk.pick = model.Picker.init(model.diskStrategiesFor(.{}), true);
     _ = update.onKey(&m, "2");
     try t.expectEqualStrings("custom", m.picks.get("disk"));
     try t.expectEqualStrings("custom", m.cur().key);

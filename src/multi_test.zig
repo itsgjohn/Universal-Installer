@@ -170,15 +170,15 @@ test "extra layouts ask for the switch key" {
     var m = wizardAt("keyboard");
     // Tick de (row 3); it floats to the top, so us is now row 2. Make it main.
     _ = press(&m, &.{ "down", "down", "tab", "up", "enter" });
-    try t.expectEqualStrings(model.switch_key, m.cur().key);
+    try t.expectEqualStrings(model.pickKey(.switch_key), m.cur().key);
     try t.expectEqualStrings("us", m.picks.get("keyboard"));
     try t.expectEqualStrings("de", m.picks.extras("keyboard")[0]);
-    try t.expectEqualStrings("grp:win_space_toggle", m.pick.items[0].key);
+    try t.expectEqualStrings("grp:win_space_toggle", m.screens.switch_key.pick.items[0].key);
 
     // esc returns to the layouts with the ticks restored.
     _ = press(&m, &.{"esc"});
     try t.expectEqualStrings("keyboard", m.cur().key);
-    try t.expect(m.pick.isKept("de"));
+    try t.expect(m.screens.keyboard.pick.isKept("de"));
 
     _ = press(&m, &.{ "enter", "3" }); // Ctrl+Shift by number
     try t.expectEqualStrings("locale", m.cur().key);
@@ -191,8 +191,8 @@ test "extra layouts ask for the switch key" {
 
     // Back on the switch step, the list opens on the saved choice.
     m.back();
-    try t.expectEqualStrings(model.switch_key, m.cur().key);
-    try t.expectEqual(2, m.pick.cursor);
+    try t.expectEqualStrings(model.pickKey(.switch_key), m.cur().key);
+    try t.expectEqual(2, m.screens.switch_key.pick.cursor);
 }
 
 test "the switch-key step needs two layouts" {
@@ -203,14 +203,14 @@ test "the switch-key step needs two layouts" {
     defer app.runner = real;
     e.setenv("VOID_SESSION", "");
     var m = wizardAt("keyboard");
-    const i = model.flowIndex(m.flow, model.switch_key).?;
-    try t.expectEqual(model.flowIndex(m.flow, "keyboard").? + 1, i);
+    const i = model.stepIndex(m.flow, .switch_key).?;
+    try t.expectEqual(model.stepIndex(m.flow, .keyboard).? + 1, i);
     try t.expect(!m.stepActive(i));
     const one = views.activeTotal(&m);
     try t.expect(!h.contains(h.stripSgr(views.rail(&m)), "Switch key"));
 
     m.picks.putSel("keyboard", .{ .main = "us", .extras = &.{"de"} });
-    m.picks.put(model.switch_key, "grp:caps_toggle");
+    m.picks.put(model.pickKey(.switch_key), "grp:caps_toggle");
     try t.expect(m.stepActive(i));
     try t.expectEqual(one + 1, views.activeTotal(&m));
     try h.expectContains(h.stripSgr(views.rail(&m)), "Switch key");
@@ -218,7 +218,7 @@ test "the switch-key step needs two layouts" {
     // Back to one layout: the saved pick is neither asked, shown nor sent.
     m.picks.putSel("keyboard", .{ .main = "us" });
     try t.expect(!m.stepActive(i));
-    try t.expect(!h.contains(h.stripSgr(views.reviewBody(&m, 100)), "switch key"));
+    try t.expect(!h.contains(h.reviewScreen(&m), "switch key"));
     try t.expectEqualStrings("", h.envValue(install.installEnv(&m), "VOID_XKB_OPTIONS").?);
 }
 
@@ -256,8 +256,9 @@ test "extra locales reach the backend" {
 
     // Coming back shows them ticked, main first.
     m.back();
-    try t.expectEqualStrings("de_DE.UTF-8", m.pick.items[m.pick.matches.items[0]].key);
-    try t.expect(m.pick.isKept("en_GB.UTF-8") and m.pick.isKept("fr_FR.UTF-8"));
+    const p = m.screens.locale.pick;
+    try t.expectEqualStrings("de_DE.UTF-8", p.items[p.matches.items[0]].key);
+    try t.expect(p.isKept("en_GB.UTF-8") and p.isKept("fr_FR.UTF-8"));
 }
 
 test "nothing ticked sends empty extras" {
@@ -299,11 +300,11 @@ test "the relaunch carries the extras" {
     try t.expectEqualStrings("grp:win_space_toggle", p.option);
     try t.expect(xkb.kbPreset("fr") == null); // another keymap's file
     var again = Model.init();
-    try t.expectEqualStrings(model.switch_key, again.cur().key);
-    try t.expectEqual(null, model.flowIndex(again.flow, "keyboard"));
+    try t.expectEqualStrings(model.pickKey(.switch_key), again.cur().key);
+    try t.expectEqual(null, model.stepIndex(again.flow, .keyboard));
     again.state = .wizard;
     _ = press(&again, &.{"esc"}); // nothing before it
-    try t.expectEqualStrings(model.switch_key, again.cur().key);
+    try t.expectEqualStrings(model.pickKey(.switch_key), again.cur().key);
     _ = press(&again, &.{"enter"});
     try t.expectEqualStrings("locale", again.cur().key);
 
@@ -330,5 +331,5 @@ test "the multi-select hints fit an 80-column console" {
     try h.expectContains(foot, "tab keep");
     try h.expectContains(foot, "q quit");
     // The status line under the list is cut to the card, never wrapped.
-    for (ui.splitLines(h.stripSgr(m.pick.view(40, 0)))) |l| try t.expect(ui.dw(l) <= 40);
+    for (ui.splitLines(h.stripSgr(m.screens.locale.pick.view(40, 0)))) |l| try t.expect(ui.dw(l) <= 40);
 }

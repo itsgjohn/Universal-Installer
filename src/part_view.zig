@@ -172,10 +172,11 @@ pub fn netBody(m: *const Model, inner: i64) []const u8 {
         }, "\n");
     }
     const offline = status(ui.c_red, ui.g.bad, i18n.t("Not connected"));
-    if (m.net_stage == 1) {
+    const st = m.screens.network;
+    if (st.stage == 1) {
         var b: ui.Buf = .{};
-        b.add(&.{ offline, "\n\n", ui.fg(ui.c_text, i18n.t("Wi-Fi password:")), "\n", views.inputBox(m.input, "", true), "\n" });
-        if (m.net_err.len > 0) b.add(&.{ ui.fg(ui.c_red, ui.cat(&.{ "⚠ ", m.net_err })), "\n" });
+        b.add(&.{ offline, "\n\n", ui.fg(ui.c_text, i18n.t("Wi-Fi password:")), "\n", views.inputBox(st.input, "", true), "\n" });
+        if (st.err.len > 0) b.add(&.{ ui.fg(ui.c_red, ui.cat(&.{ "⚠ ", st.err })), "\n" });
         b.add(&.{ "\n", ui.fg(ui.c_dim, i18n.t("enter to connect · esc back")) });
         return b.str();
     }
@@ -183,7 +184,7 @@ pub fn netBody(m: *const Model, inner: i64) []const u8 {
         offline,
         ui.fg(ui.c_sub, i18n.t("   pick a Wi-Fi network, or plug in ethernet and press r")),
         "\n\n",
-        m.pick.view(inner, m.phase),
+        st.pick.view(inner, m.phase),
         "\n",
         ui.fg(ui.c_dim, i18n.t("r to rescan")),
     });

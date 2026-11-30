@@ -97,29 +97,36 @@ pub fn validateAccountFullName(name: []const u8) ?[]const u8 {
     return null;
 }
 
-pub fn loadAccountsStep(m: *Model, key: []const u8) void {
+/// Entering the Administrator step.
+pub fn loadAdministrator(m: *Model) void {
     const a = &m.accounts;
-    if (eql(u8, key, "administrator")) {
-        if (a.admin_name.len == 0) a.admin_name = def(m.picks.get("username"), "you");
-        a.admin_password = "";
-        a.admin_confirm = "";
-        a.admin_field = 0;
-        a.admin_err = "";
-    } else if (eql(u8, key, "root-account")) {
-        if (a.root_mode.len == 0) a.root_mode = root_locked;
-        a.root_stage = 0;
-        a.root_password = "";
-        a.root_confirm = "";
-        a.root_err = "";
-    } else if (eql(u8, key, "other-people")) {
-        a.people_adding = false;
-        if (a.people.len == 0) {
-            a.people_cursor = 1;
-        } else {
-            a.people_cursor = ui.clamp(a.people_cursor, 0, len(a.people) + 1);
-        }
-        resetPersonForm(m);
+    if (a.admin_name.len == 0) a.admin_name = def(m.picks.get("username"), "you");
+    a.admin_password = "";
+    a.admin_confirm = "";
+    a.admin_field = 0;
+    a.admin_err = "";
+}
+
+/// Entering the Root account step.
+pub fn loadRootAccount(m: *Model) void {
+    const a = &m.accounts;
+    if (a.root_mode.len == 0) a.root_mode = root_locked;
+    a.root_stage = 0;
+    a.root_password = "";
+    a.root_confirm = "";
+    a.root_err = "";
+}
+
+/// Entering the Other people step.
+pub fn loadOtherPeople(m: *Model) void {
+    const a = &m.accounts;
+    a.people_adding = false;
+    if (a.people.len == 0) {
+        a.people_cursor = 1;
+    } else {
+        a.people_cursor = ui.clamp(a.people_cursor, 0, len(a.people) + 1);
     }
+    resetPersonForm(m);
 }
 
 /// v, or fallback when v is blank.
@@ -144,15 +151,6 @@ pub fn resetPersonForm(m: *Model) void {
     a.person_pass = "";
     a.person_confirm = "";
     a.person_err = "";
-}
-
-/// Whether keys are going into a text field.
-pub fn accountsTyping(m: *const Model) bool {
-    const key = m.cur().key;
-    if (eql(u8, key, "administrator")) return true;
-    if (eql(u8, key, "root-account")) return m.accounts.root_stage > 0;
-    if (eql(u8, key, "other-people")) return m.accounts.people_adding;
-    return false;
 }
 
 fn isAny(k: []const u8, names: []const []const u8) bool {

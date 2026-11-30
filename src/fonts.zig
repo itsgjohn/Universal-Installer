@@ -58,9 +58,9 @@ fn find(rows: []const Font, family: []const u8) ?Font {
 /// The chosen locales: the main one, then the extras.
 fn chosenLocales(a: Allocator, m: *const Model) []const []const u8 {
     var out: []const []const u8 = &.{};
-    const main = m.picks.get("locale");
+    const main = m.picks.get(model.pickKey(.locale));
     out = add(a, out, if (main.len == 0) model.default_locale else main);
-    for (m.picks.extras("locale")) |l| out = add(a, out, l);
+    for (m.picks.extras(model.pickKey(.locale))) |l| out = add(a, out, l);
     return out;
 }
 
@@ -130,8 +130,8 @@ fn tags(st: State) []const picker.Tag {
 pub fn loadFonts(m: *Model) void {
     m.fonts = fontState(m, app.arena);
     m.fonts.msg = "";
-    m.pick = picker.Picker.init(items(catalog.font_catalog), false);
-    m.pick.setMulti(.{
+    m.screens.fonts.pick = picker.Picker.init(items(catalog.font_catalog), false);
+    m.screens.fonts.pick.setMulti(.{
         .sel = .{ .extras = m.fonts.kept },
         .pinned = defaults(m.fonts),
         .hint = i18n.t("/ search · enter next"),
@@ -139,13 +139,13 @@ pub fn loadFonts(m: *Model) void {
         .float_kept = false,
         .count_extras = false,
     });
-    m.pick.height = views.listRows(m);
+    m.screens.fonts.pick.height = views.listRows(m);
 }
 
 /// One key on the Fonts step.
 pub fn fontsKey(m: *Model, k: []const u8) void {
     m.fonts.msg = "";
-    const p = &m.pick;
+    const p = &m.screens.fonts.pick;
     if (p.searching and eql(u8, k, "enter")) {
         // Enter ends the search and keeps the cursor on the found font.
         const at = if (p.current()) |it| it.key else "";
@@ -156,7 +156,7 @@ pub fn fontsKey(m: *Model, k: []const u8) void {
         return;
     }
     if (!p.searching and eql(u8, k, "enter")) {
-        m.picks.put("fonts", app.print("{d} {s}", .{ m.fonts.kept.len, i18n.t("kept") }));
+        m.picks.put(model.pickKey(.fonts), app.print("{d} {s}", .{ m.fonts.kept.len, i18n.t("kept") }));
         m.advance();
         return;
     }
@@ -173,7 +173,7 @@ pub fn fontsKey(m: *Model, k: []const u8) void {
 }
 
 fn setDefault(m: *Model, kind: []const u8, label: []const u8) void {
-    const it = m.pick.current() orelse return;
+    const it = m.screens.fonts.pick.current() orelse return;
     const f = find(catalog.font_catalog, it.key) orelse return;
     if (!f.hasKind(kind)) {
         // Model state outlives the frame arena that tf formats into.
@@ -183,8 +183,8 @@ fn setDefault(m: *Model, kind: []const u8, label: []const u8) void {
     const slot = if (eql(u8, kind, "sans")) &m.fonts.sans else if (eql(u8, kind, "serif")) &m.fonts.serif else &m.fonts.mono;
     slot.* = f.family;
     // The old default loses its pin but stays kept.
-    m.pick.setPinned(defaults(m.fonts));
-    m.pick.multi.?.tags = tags(m.fonts);
+    m.screens.fonts.pick.setPinned(defaults(m.fonts));
+    m.screens.fonts.pick.multi.?.tags = tags(m.fonts);
 }
 
 fn defaultCount(st: State) usize {
@@ -198,7 +198,7 @@ pub fn fontsBody(m: *const Model, w: i64) []const u8 {
     var b: ui.Buf = .{};
     for (m.cur().desc) |d| b.add(&.{ ui.fg(ui.c_sub, ui.truncW(d, w)), "\n" });
     const count = i18n.tf("{d} defaults · {d} kept", .{ defaultCount(m.fonts), m.fonts.kept.len });
-    b.add(&.{ "\n", ui.bold(ui.c_text, count), "\n\n", m.pick.view(w, m.phase) });
+    b.add(&.{ "\n", ui.bold(ui.c_text, count), "\n\n", m.screens.fonts.pick.view(w, m.phase) });
     if (m.fonts.msg.len > 0) b.add(&.{ "\n", ui.fg(ui.c_yell, ui.truncW(ui.cat(&.{ "⚠ ", m.fonts.msg }), w)) });
     return b.str();
 }

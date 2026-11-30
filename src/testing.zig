@@ -10,6 +10,8 @@ const hardware = @import("hardware.zig");
 const net = @import("net.zig");
 const xkb = @import("xkb.zig");
 const custom = @import("custom.zig");
+const update = @import("update.zig");
+const views = @import("views.zig");
 const model = @import("model.zig");
 
 pub const Model = model.Model;
@@ -21,6 +23,7 @@ pub const Env = struct {
     map: *std.process.Environ.Map,
     dir: []const u8,
     scan: *const fn ([]const u8) []const Part,
+    runner: *const fn ([]const []const u8) app.Output,
 
     pub fn init() Env {
         const arena = t.allocator.create(std.heap.ArenaAllocator) catch app.oom();
@@ -55,11 +58,12 @@ pub const Env = struct {
         std.Io.Dir.cwd().createDirPath(t.io, dir) catch @panic("scratch directory");
         // A failed install's log must never land in /var/log from a test.
         app.paths.install_log = app.join(&.{ dir, "/install.log" });
-        return .{ .arena = arena, .map = map, .dir = dir, .scan = custom.scan_disk };
+        return .{ .arena = arena, .map = map, .dir = dir, .scan = custom.scan_disk, .runner = app.runner };
     }
 
     pub fn deinit(e: Env) void {
         custom.scan_disk = e.scan;
+        app.runner = e.runner;
         std.Io.Dir.cwd().deleteTree(t.io, e.dir) catch {};
         e.arena.deinit();
         t.allocator.destroy(e.arena);
@@ -79,7 +83,106 @@ pub const Env = struct {
         }) catch @panic("write stub");
         e.setenv("VOID_BACKEND", path);
     }
+
+    /// A freshly started installer on the fixed `machine`, at the intro screen on
+    /// a 112x42 grid. Commands answer from `fakeMachine` and the disk probes from
+    /// the stub backend, so call `stubBackend` again to change what they report.
+    pub fn boot(e: Env) Model {
+        machine = .{};
+        real_runner = e.runner;
+        app.runner = fakeMachine;
+        e.setenv("VOID_KB_PRESET", "");
+        e.setenv("VOID_SESSION", "");
+        e.setenv("VOID_DEV_UEFI", "1"); // containers hide /sys/firmware/efi
+        app.paths.live_mount = "/nonexistent";
+        app.paths.offline_repo = "/nonexistent";
+        app.paths.wifi_conf = app.join(&.{ e.dir, "/wifi-backend.conf" });
+        app.paths.xkb_file = app.join(&.{ e.dir, "/void-xkb" });
+        e.stubBackend("verdict ok");
+        var m = Model.init();
+        m.w = 112;
+        m.h = 42;
+        return m;
+    }
 };
+
+/// What the fixed machine reports; tests change it after `Env.boot`.
+pub const Machine = struct {
+    online: bool = true,
+    /// `lsblk -P` partition lines for the one disk, /dev/vda; blank by default.
+    parts: []const u8 = "",
+};
+pub var machine: Machine = .{};
+
+/// The only Wi-Fi passphrase the machine refuses.
+pub const wrong_passphrase = "wrong";
+
+var real_runner: *const fn ([]const []const u8) app.Output = undefined;
+
+fn fakeMachine(argv: []const []const u8) app.Output {
+    const eql = std.mem.eql;
+    const cmd = argv[0];
+    const last = argv[argv.len - 1];
+    // The stub backend is a real script.
+    if (std.mem.endsWith(u8, cmd, "/void-install-backend")) return real_runner(argv);
+    const out: ?[]const u8 = if (eql(u8, cmd, "lsblk") and eql(u8, argv[1], "-dpno"))
+        "NAME=\"/dev/vda\" SIZE=\"100G\" MODEL=\"Test Disk\" TRAN=\"virtio\" ROTA=\"0\" TYPE=\"disk\""
+    else if (eql(u8, cmd, "lsblk") and eql(u8, argv[1], "-pnbo"))
+        machine.parts
+    else if (eql(u8, cmd, "blkid"))
+        "gpt"
+    else if (eql(u8, cmd, "blockdev"))
+        "107374182400"
+    else if (eql(u8, cmd, "locale"))
+        "C.utf8\nde_DE.utf8\nen_US.utf8"
+    else if (eql(u8, cmd, "sh") and std.mem.startsWith(u8, last, "ip -4 route"))
+        if (machine.online) "eth0" else ""
+    else if (eql(u8, cmd, "sh") and std.mem.startsWith(u8, last, "lspci | grep"))
+        "00:02.0 VGA compatible controller: Test GPU"
+    else if (eql(u8, cmd, "ip"))
+        if (machine.online) "default via 10.0.0.1 dev eth0" else ""
+    else if (eql(u8, cmd, "nmcli") and argv.len > 3 and eql(u8, argv[3], "connect")) connect: {
+        if (eql(u8, last, wrong_passphrase)) break :connect null;
+        machine.online = true;
+        break :connect "";
+    } else if (eql(u8, cmd, "nmcli"))
+        "HomeNet:80:WPA2"
+    else
+        null;
+    return .{ .ok = out != null, .stdout = out orelse "" };
+}
+
+/// Sends each key through `update.update`, lets the card finish sliding in, and
+/// returns the screen as a user reads it. The command a key returns is dropped.
+pub fn drive(m: *Model, keys: []const []const u8) []const u8 {
+    for (keys) |k| {
+        _ = update.update(m, .{ .key = k });
+        var ticks: usize = 0;
+        while (m.state == .wizard and m.enter_pos < 0.99 and ticks < 300) : (ticks += 1) {
+            _ = update.update(m, .frame);
+        }
+    }
+    return stripSgr(views.view(m));
+}
+
+/// Review as the user reads it, for a model set up by hand: parks m on Review
+/// (giving it the full flow if it has none) on a grid tall enough that no row
+/// is dropped, without loading the step, and returns the screen text.
+pub fn reviewScreen(m: *Model) []const u8 {
+    if (m.flow.len == 0) m.flow = model.steps();
+    atStep(m, "review");
+    m.state = .wizard;
+    m.enter_pos = 1;
+    m.w = 112;
+    m.h = 67;
+    return drive(m, &.{});
+}
+
+/// Types ASCII text one key at a time.
+pub fn typeText(m: *Model, text: []const u8) []const u8 {
+    for (text) |c| _ = drive(m, &.{if (c == ' ') "space" else app.keep(&.{c})});
+    return drive(m, &.{});
+}
 
 pub const KV = struct { []const u8, []const u8 };
 
@@ -138,5 +241,9 @@ pub fn stripSgr(s: []const u8) []const u8 {
 
 /// The wizard parked on the step `key`.
 pub fn atStep(m: *Model, key: []const u8) void {
-    m.idx = model.flowIndex(m.flow, key) orelse @panic("no such step");
+    for (m.flow, 0..) |s, i| if (std.mem.eql(u8, s.key, key)) {
+        m.idx = i;
+        return;
+    };
+    @panic("no such step");
 }
