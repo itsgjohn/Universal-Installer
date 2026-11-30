@@ -2,6 +2,7 @@
 test {
     _ = @import("accounts_test.zig");
     _ = @import("alongside_test.zig");
+    _ = @import("arena_test.zig");
     _ = @import("backend_test.zig");
     _ = @import("done_test.zig");
     _ = @import("fonts_test.zig");

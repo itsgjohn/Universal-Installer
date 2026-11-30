@@ -1,10 +1,14 @@
 // model.zig: the wizard's state, its fixed steps, and moving between them.
-// Each area's behaviour lives in its own file and is attached to Model below, so
-// `m.availRoot()` reads the same wherever it is defined.
+// Each area's behaviour lives in its own file (accounts, custom, fonts, layout,
+// views, part_view, install), called as `layout.availRoot(m)`.
 const std = @import("std");
 const app = @import("app.zig");
 const i18n = @import("i18n.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
+const hardware = @import("hardware.zig");
+const lists = @import("lists.zig");
+const net = @import("net.zig");
+const xkb = @import("xkb.zig");
 const spring = @import("spring.zig");
 const accounts = @import("accounts.zig");
 const custom = @import("custom.zig");
@@ -14,10 +18,12 @@ const part_view = @import("part_view.zig");
 const install = @import("install.zig");
 const picker = @import("picker.zig");
 const fonts = @import("fonts.zig");
+const ui = @import("ui.zig");
 
 pub const Item = picker.Item;
 pub const Picker = picker.Picker;
-const Part = system.Part;
+pub const Selection = picker.Selection;
+const Part = disks.Part;
 const eql = std.mem.eql;
 
 pub const Kind = enum {
@@ -59,37 +65,29 @@ pub const Step = struct {
     password: bool = false,
     placeholder: []const u8 = "",
     deflt: []const u8 = "",
-    /// A multi-select list: enter picks the main item, tab keeps extras (stored
-    /// under extraKey). The two strings are the main tag and the status hint.
+    /// The rail's name for the step; the key when empty.
+    label: []const u8 = "",
+    /// A multi-select list: enter picks the main item, tab keeps extras (the
+    /// step's Selection in Picks). The two strings are the main tag and the
+    /// status hint.
     multi: ?struct { tag: []const u8, hint: []const u8 } = null,
 };
 
-/// Where a multi-select step keeps its extras: a space list.
-pub fn extraKey(key: []const u8) []const u8 {
-    if (eql(u8, key, "keyboard")) return "keyboard-extra";
-    if (eql(u8, key, "locale")) return "locale-extra";
-    return app.join(&.{ key, "-extra" });
-}
-
-/// The pick that holds the XKB option switching between several layouts.
+/// The step, and its pick, holding the XKB option that switches between several
+/// layouts.
 pub const switch_key = "keyboard-switch";
 
-/// The layout switch keys, the usual one first (XKB option names).
-pub fn switchKeys() []const Item {
-    return dupeItems(&.{
-        .{ .key = "grp:win_space_toggle", .label = "Super+Space", .hint = i18n.t("recommended") },
+/// The switch key used when none was picked.
+pub const default_switch_key = "grp:win_space_toggle";
+
+/// The layout switch keys, the usual one first (XKB option names), in a.
+pub fn switchKeys(a: std.mem.Allocator) []const Item {
+    return a.dupe(Item, &.{
+        .{ .key = default_switch_key, .label = "Super+Space", .hint = i18n.t("recommended") },
         .{ .key = "grp:alt_shift_toggle", .label = "Alt+Shift" },
         .{ .key = "grp:ctrl_shift_toggle", .label = "Ctrl+Shift" },
         .{ .key = "grp:caps_toggle", .label = "Caps Lock", .hint = i18n.t("Caps Lock no longer locks capitals") },
-    });
-}
-
-/// Splits a space list into its words.
-pub fn words(s: []const u8) []const []const u8 {
-    var out: std.ArrayList([]const u8) = .empty;
-    var it = std.mem.tokenizeScalar(u8, s, ' ');
-    while (it.next()) |w| app.append([]const u8, &out, w);
-    return out.items;
+    }) catch app.oom();
 }
 
 // Defaults for choices the user has not made (or has skipped).
@@ -111,7 +109,7 @@ fn desc(lines: []const []const u8) []const []const u8 {
 }
 
 fn keymaps() []const Item {
-    const r = system.sysKeymaps();
+    const r = lists.sysKeymaps();
     if (r.len > 0) return r;
     return dupeItems(&.{
         .{ .key = "us", .label = "US (QWERTY)" }, .{ .key = "uk", .label = "United Kingdom" },
@@ -122,7 +120,7 @@ fn keymaps() []const Item {
 }
 
 fn locales() []const Item {
-    const r = system.sysLocales();
+    const r = lists.sysLocales();
     if (r.len > 0) return r;
     return dupeItems(&.{
         .{ .key = "en_US.UTF-8", .label = "English (US)" }, .{ .key = "en_GB.UTF-8", .label = "English (UK)" },
@@ -132,7 +130,7 @@ fn locales() []const Item {
 }
 
 fn timezones() []const Item {
-    const r = system.sysTimezones();
+    const r = lists.sysTimezones();
     if (r.len > 0) return r;
     return dupeItems(&.{
         .{ .key = "UTC", .label = "UTC" },
@@ -149,7 +147,7 @@ fn timezones() []const Item {
 /// The strategies for the picked disk. Alongside leads only when there is
 /// something to keep, and names Windows only when it is there, so a quick Enter
 /// can never wipe a populated disk. Custom partition is always last.
-pub fn diskStrategiesFor(dl: system.DiskLayout) []const Item {
+pub fn diskStrategiesFor(dl: disks.DiskLayout) []const Item {
     const own: Item = .{ .key = "custom", .label = i18n.t("Custom partition"), .hint = i18n.t("pick partitions · cfdisk") };
     if (dl.parts.len == 0) {
         return dupeItems(&.{ .{ .key = "whole", .label = i18n.t("Use the whole disk"), .hint = i18n.t("blank disk · auto-layout") }, own });
@@ -172,28 +170,28 @@ pub fn diskStrategiesFor(dl: system.DiskLayout) []const Item {
 pub const Choices = struct { items: []const Item, disabled: []const []const u8 };
 
 /// The strategy list plus the keys that are dimmed and refuse to commit.
-pub fn diskStrategyChoices(dl: system.DiskLayout) Choices {
+pub fn diskStrategyChoices(dl: disks.DiskLayout) Choices {
     const blocked = dl.parts.len > 0 and alongsideBlockReason(dl).len > 0;
     return .{ .items = diskStrategiesFor(dl), .disabled = if (blocked) &.{"alongside"} else &.{} };
 }
 
 /// Why alongside cannot run on this disk at all, "" when it can. Mirrors the
 /// layout step's hard blocks.
-fn alongsideBlockReason(dl: system.DiskLayout) []const u8 {
+fn alongsideBlockReason(dl: disks.DiskLayout) []const u8 {
     if (!dl.gpt) return i18n.t("needs a GPT disk");
     if (eql(u8, dl.probe_verdict, "no-esp")) return i18n.t("no EFI system partition");
     if (eql(u8, dl.probe_verdict, "error")) return i18n.t("disk probe failed");
     return "";
 }
 
-fn disks() []const Item {
-    const r = system.sysDisks();
+fn diskItems() []const Item {
+    const r = disks.sysDisks();
     if (r.len > 0) return r;
     return dupeItems(&.{.{ .key = "/dev/vda", .label = "/dev/vda", .hint = "virtual disk" }});
 }
 
 pub fn ssids() []const Item {
-    const r = system.sysSSIDs();
+    const r = net.sysSSIDs();
     if (r.len > 0) return r;
     return dupeItems(&.{.{ .key = "", .label = i18n.t("No networks found"), .hint = i18n.t("move closer or use ethernet") }});
 }
@@ -203,12 +201,13 @@ pub fn ssids() []const Item {
 pub fn steps() []const Step {
     const all = [_]Step{
         .{ .key = "keyboard", .title = i18n.t("Keyboard layout"), .kind = .select, .items = keymaps(), .desc = desc(&.{ i18n.t("The main layout is used on the console and the desktop."), i18n.t("Add more layouts to switch between them on the desktop.") }), .multi = .{ .tag = i18n.t("main"), .hint = i18n.t("enter main layout · tab add layout · / search") } },
+        .{ .key = switch_key, .label = i18n.t("Switch key"), .title = i18n.t("Layout switch key"), .kind = .select, .items = switchKeys(app.arena), .numbered = true, .desc = desc(&.{i18n.t("Pick the keys that switch between them on the desktop.")}) },
         .{ .key = "locale", .title = i18n.t("System locale"), .kind = .select, .items = locales(), .desc = desc(&.{ i18n.t("Language and formats of the installed system."), i18n.t("Languages you do not keep are removed from it.") }), .multi = .{ .tag = i18n.t("main"), .hint = i18n.t("enter main language · tab keep extra · / search") } },
         .{ .key = "fonts", .title = i18n.t("Fonts"), .kind = .fonts, .desc = desc(&.{ i18n.t("Tab keeps a font; the rest are removed from the system."), i18n.t("s / r / m make it the default sans, serif or mono font.") }) },
         .{ .key = "timezone", .title = i18n.t("Time zone"), .kind = .select, .items = timezones(), .desc = desc(&.{i18n.t("Press / to search a Region/City or a fixed offset such as UTC-3.")}) },
         .{ .key = "network", .title = i18n.t("Network"), .kind = .net },
         .{ .key = "hardware", .title = i18n.t("Hardware"), .kind = .info },
-        .{ .key = "diskpick", .title = i18n.t("Target disk"), .kind = .select, .items = disks(), .numbered = true, .desc = desc(&.{ i18n.t("Pick the disk to install onto."), i18n.t("Everything after this applies to it.") }) },
+        .{ .key = "diskpick", .title = i18n.t("Target disk"), .kind = .select, .items = diskItems(), .numbered = true, .desc = desc(&.{ i18n.t("Pick the disk to install onto."), i18n.t("Everything after this applies to it.") }) },
         // loadStep swaps in the picked disk's strategies.
         .{ .key = "disk", .title = i18n.t("Where to install"), .kind = .select, .items = diskStrategiesFor(.{}), .numbered = true, .desc = desc(&.{i18n.t("Nothing is erased until you confirm.")}) },
         .{ .key = "partitions", .title = i18n.t("Disk layout"), .kind = .partition },
@@ -220,8 +219,8 @@ pub fn steps() []const Step {
         .{ .key = "encryption", .title = i18n.t("Disk encryption"), .kind = .confirm, .desc = desc(&.{ i18n.t("Encrypt the root with LUKS?"), i18n.t("You type its passphrase at every boot.") }) },
         .{ .key = "review", .title = i18n.t("Review"), .kind = .confirm, .desc = desc(&.{i18n.t("Last safe point before the install starts.")}) },
     };
-    // On the graphical relaunch (system.keymapRelaunch) the layout is already
-    // chosen, so the wizard resumes at locale.
+    // On the graphical relaunch (xkb.keymapRelaunch) the layout is already
+    // chosen, so the wizard resumes after it.
     const skip: usize = if (app.getenv("VOID_KB_PRESET").len > 0) 1 else 0;
     return app.arena.dupe(Step, all[skip..]) catch app.oom();
 }
@@ -232,26 +231,40 @@ pub fn flowIndex(flow: []const Step, key: []const u8) ?usize {
     return null;
 }
 
-/// The choices made so far, by step key. A missing key reads as "".
+/// The choices made so far, by step key: the value, plus the extras of a
+/// multi-select step. A missing key reads as "" with no extras.
 pub const Picks = struct {
     keys: std.ArrayList([]const u8) = .empty,
-    values: std.ArrayList([]const u8) = .empty,
+    values: std.ArrayList(Selection) = .empty,
 
-    pub fn get(p: Picks, key: []const u8) []const u8 {
+    pub fn sel(p: Picks, key: []const u8) Selection {
         for (p.keys.items, p.values.items) |k, v| if (eql(u8, k, key)) return v;
-        return "";
+        return .{};
     }
 
-    /// value must outlive the model (see app.keep).
-    pub fn put(p: *Picks, key: []const u8, value: []const u8) void {
+    pub fn get(p: Picks, key: []const u8) []const u8 {
+        return p.sel(key).main;
+    }
+
+    pub fn extras(p: Picks, key: []const u8) []const []const u8 {
+        return p.sel(key).extras;
+    }
+
+    /// The value and extras must outlive the model (see app.keep).
+    pub fn putSel(p: *Picks, key: []const u8, v: Selection) void {
         for (p.keys.items, 0..) |k, i| {
             if (eql(u8, k, key)) {
-                p.values.items[i] = value;
+                p.values.items[i] = v;
                 return;
             }
         }
         app.append([]const u8, &p.keys, key);
-        app.append([]const u8, &p.values, value);
+        app.append(Selection, &p.values, v);
+    }
+
+    /// Sets the value; the extras stay.
+    pub fn put(p: *Picks, key: []const u8, value: []const u8) void {
+        p.putSel(key, .{ .main = value, .extras = p.extras(key) });
     }
 };
 
@@ -274,10 +287,11 @@ pub const Model = struct {
     yes: bool = false,
     input_err: []const u8 = "",
     enc_stage: u8 = 0, // 0 ask · 1 passphrase · 2 confirm
-    kb_stage: u8 = 0, // keyboard: 0 layouts · 1 switch key (2+ layouts)
     pass1: []const u8 = "", // first passphrase entry
     enc_err: []const u8 = "",
     picks: Picks = .{},
+    /// The step under Review's cursor; the first row when empty or gone.
+    review_sel: []const u8 = "",
     accounts: accounts.State = .{},
     fonts: fonts.State = .{},
 
@@ -354,7 +368,7 @@ pub const Model = struct {
     esp_free_kib: i64 = 0,
     /// The backend's shrinkability report; when non-empty on an alongside disk
     /// the layout page offers the resize picker.
-    resize_parts: []const system.ResizePart = &.{},
+    resize_parts: []const disks.ResizePart = &.{},
     carve_part: i64 = 0, // chosen partition to shrink, -1 = use the free gap
     carve_take_mib: i64 = 0,
     esp_g: i64 = 0,
@@ -392,12 +406,12 @@ pub const Model = struct {
         if (kb.len > 0) {
             m.picks.put("keyboard", kb);
             // The relaunch file also carries the extra layouts and switch key.
-            if (system.kbPreset(kb)) |p| {
-                m.picks.put(extraKey("keyboard"), p.extras);
+            if (xkb.kbPreset(kb)) |p| {
+                m.picks.putSel("keyboard", .{ .main = kb, .extras = p.extras });
                 m.picks.put(switch_key, p.option);
             }
         }
-        const hw = system.ensureHW();
+        const hw = hardware.ensureHW();
         m.hw_ok = hw.ok;
         m.hw_bios = hw.bios;
         m.hw_secure_boot = hw.secure_boot;
@@ -406,15 +420,17 @@ pub const Model = struct {
         m.hw_mem = hw.mem;
         m.hw_fw = hw.fw;
         m.hw_disk = hw.disk;
-        const d = system.sysDisks();
+        const d = disks.sysDisks();
         if (d.len > 0) {
             m.disk_dev = d[0].key;
-            m.disk_total = system.sysDiskSize(d[0].key);
-            m.disk_bytes = system.sysDiskBytes(d[0].key);
+            m.disk_total = disks.sysDiskSize(d[0].key);
+            m.disk_bytes = disks.sysDiskBytes(d[0].key);
         } else {
-            m.disk_hint = system.diskHint();
+            m.disk_hint = disks.diskHint();
         }
-        m.net_online = system.netOnline();
+        m.net_online = net.netOnline();
+        // A relaunch with one layout starts past the switch key.
+        while (m.idx + 1 < m.flow.len and !m.stepActive(m.idx)) m.idx += 1;
         m.loadStep();
         return m;
     }
@@ -439,24 +455,24 @@ pub const Model = struct {
                 var disabled: []const []const u8 = &.{};
                 if (eql(u8, s.key, "disk")) {
                     // The static step list was built before any disk was chosen.
-                    const c = diskStrategyChoices(system.sysDiskLayout(m.disk_dev));
+                    const c = diskStrategyChoices(disks.sysDiskLayout(m.disk_dev));
                     items = c.items;
                     disabled = c.disabled;
                 }
                 // Keep the keyboard's own country's locales in front.
-                if (eql(u8, s.key, "locale")) items = system.promoteKbLocales(items, m.picks.get("keyboard"));
+                if (eql(u8, s.key, "locale")) items = lists.promoteKbLocales(items, m.picks.get("keyboard"));
                 m.pick = Picker.init(items, s.numbered);
                 m.pick.disabled = disabled;
-                m.pick.height = m.listRows();
-                m.kb_stage = 0;
+                m.pick.height = views.listRows(m);
                 m.setMulti();
+                if (eql(u8, s.key, switch_key)) m.pick.moveTo(m.picks.get(switch_key));
             },
             .partition => {
                 m.disk_g = m.disk_total;
                 m.resetLayoutChoices();
                 m.lsel = 0;
                 m.s_anim = 0;
-                const dl = system.sysDiskLayout(m.disk_dev);
+                const dl = disks.sysDiskLayout(m.disk_dev);
                 m.existing = dl.parts;
                 m.gpt = dl.gpt;
                 m.bitlocker = dl.bitlocker;
@@ -481,8 +497,8 @@ pub const Model = struct {
                     m.esp_free_kib = dl.esp_free_kib;
                     // When nothing free covers the install, pre-select the largest
                     // shrinkable partition so that path is obvious.
-                    m.resize_parts = system.probeResize(m.disk_dev);
-                    if (m.free_g + m.reclaim_g < min_root_gib + alongside_boot_gib) m.selectDefaultCarve();
+                    m.resize_parts = disks.probeResize(m.disk_dev);
+                    if (m.free_g + m.reclaim_g < min_root_gib + alongside_boot_gib) layout.selectDefaultCarve(m);
                 } else {
                     m.kept = &.{};
                     m.reclaim = &.{};
@@ -496,18 +512,18 @@ pub const Model = struct {
                     m.existing_boot = "";
                     m.esp_free_kib = 0;
                 }
-                m.clampSwapToLayout(); // keep the default swap within the layout
+                layout.clampSwapToLayout(m); // keep the default swap within the layout
             },
-            .administrator, .root_account, .other_people => m.loadAccountsStep(s.key),
-            .custom_part => m.loadCustom(),
-            .fonts => m.loadFonts(),
+            .administrator, .root_account, .other_people => accounts.loadAccountsStep(m, s.key),
+            .custom_part => custom.loadCustom(m),
+            .fonts => fonts.loadFonts(m),
             .net => {
-                m.net_online = system.netOnline();
+                m.net_online = net.netOnline();
                 m.net_stage = 0;
                 m.input = "";
                 // A bundled image needs no network, and scanning only waits on
                 // the radio.
-                if (!m.net_online and !system.hasOfflineRepo()) {
+                if (!m.net_online and !net.hasOfflineRepo()) {
                     m.pick = Picker.init(ssids(), true);
                     m.pick.height = 5;
                 }
@@ -527,7 +543,7 @@ pub const Model = struct {
                 m.wipe_stage = 0;
                 m.erase_input = "";
                 // Review needs the network only on a non-offline image.
-                if (eql(u8, s.key, "review")) m.net_online = system.netOnline();
+                if (eql(u8, s.key, "review")) m.net_online = net.netOnline();
             },
         }
     }
@@ -536,40 +552,29 @@ pub const Model = struct {
     pub fn setMulti(m: *Model) void {
         const s = m.cur();
         const mu = s.multi orelse return;
-        m.pick.setMulti(m.picks.get(s.key), words(m.picks.get(extraKey(s.key))), mu.tag, mu.hint);
+        m.pick.setMulti(.{ .sel = m.picks.sel(s.key), .main_tag = mu.tag, .hint = mu.hint });
     }
 
-    /// The keyboard's XKB layouts, main first, without repeats.
-    pub fn xkbLayouts(m: *const Model) []const system.Xkb {
-        var codes: std.ArrayList([]const u8) = .empty;
-        app.append([]const u8, &codes, def(m.picks.get("keyboard"), default_keymap));
-        for (words(m.picks.get(extraKey("keyboard")))) |w| app.append([]const u8, &codes, w);
-        var out: std.ArrayList(system.Xkb) = .empty;
-        outer: for (codes.items) |c| {
-            const x = system.xkbFromKeymap(c);
+    /// The keyboard's XKB layouts, main first, without repeats, in a (ui.fa
+    /// when rendering).
+    pub fn xkbLayouts(m: *const Model, a: std.mem.Allocator) []const xkb.Xkb {
+        var out: std.ArrayList(xkb.Xkb) = .empty;
+        const extras = m.picks.extras("keyboard");
+        outer: for (0..extras.len + 1) |i| {
+            const c = if (i == 0) def(m.picks.get("keyboard"), default_keymap) else extras[i - 1];
+            const x = xkb.xkbFromKeymap(c);
             for (out.items) |o| {
                 if (eql(u8, o.layout, x.layout) and eql(u8, o.variant, x.variant)) continue :outer;
             }
-            app.append(system.Xkb, &out, x);
+            out.append(a, x) catch app.oom();
         }
         return out.items;
     }
 
     /// The XKB option that switches layouts; "" with a single layout.
     pub fn xkbOptions(m: *const Model) []const u8 {
-        if (m.xkbLayouts().len < 2) return "";
-        return def(m.picks.get(switch_key), switchKeys()[0].key);
-    }
-
-    /// Shows the switch-key list, with the cursor on the current choice.
-    pub fn openSwitchKeys(m: *Model) void {
-        m.kb_stage = 1;
-        m.pick = Picker.init(switchKeys(), true);
-        m.pick.height = m.listRows();
-        const cur_key = m.picks.get(switch_key);
-        for (m.pick.items, 0..) |it, i| {
-            if (eql(u8, it.key, cur_key)) m.pick.cursor = @intCast(i);
-        }
+        if (m.xkbLayouts(ui.fa).len < 2) return "";
+        return def(m.picks.get(switch_key), default_switch_key);
     }
 
     pub fn advance(m: *Model) void {
@@ -583,33 +588,28 @@ pub const Model = struct {
     }
 
     pub fn back(m: *Model) void {
-        while (m.idx > 0) {
-            m.idx -= 1;
-            if (m.stepActive(m.idx)) {
-                m.loadStep();
-                return;
-            }
-        }
-    }
-
-    /// Jumps to the n-th active step (0-based), used from Review to edit.
-    pub fn jumpToActive(m: *Model, n: i64) void {
-        var c: i64 = 0;
-        for (0..m.flow.len) |i| {
-            if (!m.stepActive(i)) continue;
-            if (c == n) {
+        var i = m.idx;
+        while (i > 0) {
+            i -= 1;
+            if (m.stepActive(i)) {
                 m.idx = i;
                 m.loadStep();
                 return;
             }
-            c += 1;
         }
     }
 
+    /// Opens the step `key`, used from Review to edit.
+    pub fn jumpTo(m: *Model, key: []const u8) void {
+        m.idx = flowIndex(m.flow, key) orelse return;
+        m.loadStep();
+    }
+
     /// A custom install shows the partition pickers instead of the guided
-    /// layout.
+    /// layout; the switch key is asked only with two or more layouts.
     pub fn stepActive(m: *const Model, i: usize) bool {
         const key = m.flow[i].key;
+        if (eql(u8, key, switch_key)) return m.xkbOptions().len > 0;
         const is_custom = eql(u8, m.picks.get("disk"), "custom");
         if (eql(u8, key, "partitions")) return !is_custom;
         if (eql(u8, key, "custom")) return is_custom;
@@ -630,114 +630,6 @@ pub const Model = struct {
             dst.* = app.join(&.{ dst.*, k });
         }
     }
-
-    // accounts.zig
-    pub const loadAccountsStep = accounts.loadAccountsStep;
-    pub const resetPersonForm = accounts.resetPersonForm;
-    pub const accountsTyping = accounts.accountsTyping;
-    pub const validateUniqueAccountName = accounts.validateUniqueAccountName;
-    pub const adminAccountKey = accounts.adminAccountKey;
-    pub const administratorValid = accounts.administratorValid;
-    pub const commitAdministrator = accounts.commitAdministrator;
-    pub const rootAccountKey = accounts.rootAccountKey;
-    pub const otherPeopleKey = accounts.otherPeopleKey;
-    pub const administratorBody = accounts.administratorBody;
-    pub const rootAccountBody = accounts.rootAccountBody;
-    pub const otherPeopleBody = accounts.otherPeopleBody;
-    pub const accountsEnv = accounts.accountsEnv;
-
-    // fonts.zig
-    pub const loadFonts = fonts.loadFonts;
-    pub const fontsKey = fonts.fontsKey;
-    pub const fontState = fonts.fontState;
-    pub const fontsBody = fonts.fontsBody;
-    pub const fontsEnv = fonts.fontsEnv;
-    pub const fontsReview = fonts.fontsReview;
-
-    // custom.zig
-    pub const loadCustom = custom.loadCustom;
-    pub const rescanCustom = custom.rescanCustom;
-    pub const customBlockReason = custom.customBlockReason;
-    pub const customEnv = custom.customEnv;
-    pub const openCustomPicker = custom.openCustomPicker;
-    pub const customKey = custom.customKey;
-    pub const customBody = custom.customBody;
-    pub const customHints = custom.customHints;
-    pub const customReviewLines = custom.customReviewLines;
-
-    // layout.zig
-    pub const keptG = layout.keptG;
-    pub const diskPopulated = layout.diskPopulated;
-    pub const freeAlongside = layout.freeAlongside;
-    pub const carveFloorMiB = layout.carveFloorMiB;
-    pub const carveCeilMiB = layout.carveCeilMiB;
-    pub const carveDefaultMiB = layout.carveDefaultMiB;
-    pub const carveablePart = layout.carveablePart;
-    pub const carveUI = layout.carveUI;
-    pub const carving = layout.carving;
-    pub const carveTakeG = layout.carveTakeG;
-    pub const hasCarveable = layout.hasCarveable;
-    pub const selectDefaultCarve = layout.selectDefaultCarve;
-    pub const carveScrub = layout.carveScrub;
-    pub const needsEraseAck = layout.needsEraseAck;
-    pub const espMode = layout.espMode;
-    pub const availRoot = layout.availRoot;
-    pub const swapCeil = layout.swapCeil;
-    pub const clampSwapToLayout = layout.clampSwapToLayout;
-    pub const layoutRows = layout.layoutRows;
-    pub const rowSpec = layout.rowSpec;
-    pub const setRow = layout.setRow;
-    pub const partKey = layout.partKey;
-    pub const partBlockReason = layout.partBlockReason;
-    pub const partReady = layout.partReady;
-    pub const reviewBlockReason = layout.reviewBlockReason;
-    pub const layoutSummary = layout.layoutSummary;
-    pub const layoutSegs = layout.layoutSegs;
-    pub const newSegs = layout.newSegs;
-    pub const existingSegs = layout.existingSegs;
-    pub const mapSegs = layout.mapSegs;
-    pub const selSeg = layout.selSeg;
-
-    // views.zig
-    pub const railFits = views.railFits;
-    pub const innerW = views.innerW;
-    pub const listRows = views.listRows;
-    pub const view = views.view;
-    pub const fittedFrame = views.fittedFrame;
-    pub const onConfirmScreen = views.onConfirmScreen;
-    pub const frameWizard = views.frameWizard;
-    pub const frameWithFooter = views.frameWithFooter;
-    pub const header = views.header;
-    pub const headerProgress = views.headerProgress;
-    pub const welcomeFrame = views.welcomeFrame;
-    pub const viewIntro = views.viewIntro;
-    pub const viewWizard = views.viewWizard;
-    pub const infoBody = views.infoBody;
-    pub const fwCell = views.fwCell;
-    pub const biosBlocked = views.biosBlocked;
-    pub const hwGateLines = views.hwGateLines;
-    pub const helpBody = views.helpBody;
-    pub const activeTotal = views.activeTotal;
-    pub const activePos = views.activePos;
-    pub const rail = views.rail;
-    pub const confirmButtons = views.confirmButtons;
-    pub const reviewBody = views.reviewBody;
-    pub const eraseAckLines = views.eraseAckLines;
-    pub const stepLog = views.stepLog;
-    pub const viewCentered = views.viewCentered;
-    pub const viewDone = views.viewDone;
-    pub const viewFailed = views.viewFailed;
-    pub const footer = views.footer;
-
-    // part_view.zig
-    pub const partBody = part_view.partBody;
-    pub const netBody = part_view.netBody;
-    pub const diskBar = part_view.diskBar;
-
-    // install.zig
-    pub const installEnv = install.installEnv;
-    pub const installEnvChecked = install.installEnvChecked;
-    pub const failInstall = install.failInstall;
 };
 
 pub const ValidInput = struct { ok: bool, message: []const u8 = "" };

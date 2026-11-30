@@ -14,12 +14,14 @@ const i18n = @import("i18n.zig");
 const color = @import("color.zig");
 const keys = @import("keys.zig");
 const term = @import("term.zig");
-const system = @import("system.zig");
+const catalog = @import("catalog.zig");
+const hardware = @import("hardware.zig");
 const custom = @import("custom.zig");
 const model = @import("model.zig");
 const update = @import("update.zig");
 const stream = @import("stream.zig");
 const snapshot = @import("snapshot.zig");
+const views = @import("views.zig");
 
 pub const panic = std.debug.FullPanic(onPanic);
 
@@ -38,6 +40,10 @@ pub fn main(init: std.process.Init) !void {
     ui.initGlyphs();
 
     const args = try init.minimal.args.toSlice(app.arena);
+    catalog.loadFontCatalog() catch {
+        std.debug.print("error: cannot read the font catalog {s}\n", .{catalog.fontCatalogPath()});
+        std.process.exit(1);
+    };
     if (args.len > 1 and std.mem.eql(u8, args[1], "snapshot")) {
         var buf: [4096]u8 = undefined;
         var out = std.Io.File.stdout().writer(init.io, &buf);
@@ -53,7 +59,7 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("error: {s}\n", .{@errorName(err)});
         std.process.exit(1);
     };
-    system.applyExit(exit_action);
+    hardware.applyExit(exit_action);
 }
 
 fn getenv(name: []const u8) ?[]const u8 {
@@ -139,7 +145,7 @@ fn run(gpa: std.mem.Allocator, frames: *std.heap.ArenaAllocator) ![]const u8 {
     var input: [4096]u8 = undefined;
 
     while (!loop.quit) {
-        const frame = try color.downsample(ui.fa, m.view(), profile);
+        const frame = try color.downsample(ui.fa, views.view(&m), profile);
         try t.draw(ui.fa, gpa, frame);
         _ = frames.reset(.retain_capacity);
 

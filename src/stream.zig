@@ -10,7 +10,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const app = @import("app.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
 const install = @import("install.zig");
 const model = @import("model.zig");
 const update = @import("update.zig");
@@ -174,7 +174,7 @@ fn sleepMs(ms: i32) void {
 /// start already holds its failure message.
 pub fn start(m: *const model.Model) Stream {
     var s: Stream = .{};
-    const env = m.installEnvChecked();
+    const env = install.installEnvChecked(m);
     if (env.err != null) {
         s.push(.{ .install_done = false });
         return s;
@@ -193,7 +193,7 @@ pub fn start(m: *const model.Model) Stream {
     }
     const out: std.Io.File = .{ .handle = fds[1], .flags = .{ .nonblocking = false } };
     const child = std.process.spawn(app.io, .{
-        .argv = &.{system.backendPath()},
+        .argv = &.{disks.backendPath()},
         .environ_map = map,
         .stdin = .ignore,
         .stdout = .{ .file = out },

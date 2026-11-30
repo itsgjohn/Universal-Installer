@@ -36,7 +36,7 @@ test "a frame never exceeds the grid" {
     for (h.grid_sizes) |sz| {
         for (model.steps()) |s| {
             const m = wizardAt(s.key, sz[0], sz[1]);
-            const box = views.frameBox(m.fittedFrame());
+            const box = views.frameBox(views.fittedFrame(&m));
             if (box.w > sz[0] or box.h > sz[1]) {
                 std.debug.print("step {s} at {d}x{d} rendered {d}x{d}\n", .{ s.key, sz[0], sz[1], box.w, box.h });
                 return error.TestUnexpectedResult;
@@ -51,7 +51,7 @@ test "review keeps the critical content" {
     const e = h.Env.init();
     defer e.deinit();
     for (h.grid_sizes) |sz| {
-        const got = h.stripSgr(wizardAt("review", sz[0], sz[1]).fittedFrame());
+        const got = h.stripSgr(views.fittedFrame(&wizardAt("review", sz[0], sz[1])));
         for ([_][]const u8{ "/dev/nvme0n1", "ERASE whole disk", "Yes", "No" }) |want| {
             h.expectContains(got, want) catch |err| {
                 std.debug.print("at {d}x{d}\n", .{ sz[0], sz[1] });
@@ -61,13 +61,38 @@ test "review keeps the critical content" {
     }
 }
 
+// Wherever the cursor is, its row is on screen, along with what is destroyed.
+test "review keeps the cursor row on every grid" {
+    const e = h.Env.init();
+    defer e.deinit();
+    for (h.grid_sizes) |sz| {
+        var m = wizardAt("review", sz[0], sz[1]);
+        m.picks.putSel("keyboard", .{ .main = "us", .extras = &.{"de"} });
+        m.accounts.people = &.{ .{ .name = "alex", .role = "admin" }, .{ .name = "jo", .role = "standard" } };
+        for (views.reviewTargets(&m)) |key| {
+            m.review_sel = key;
+            const got = h.stripSgr(views.fittedFrame(&m));
+            var marked: usize = 0;
+            var rows = std.mem.splitScalar(u8, got, '\n');
+            while (rows.next()) |row| marked += @intFromBool(h.contains(row, "❯ "));
+            const box = views.frameBox(views.fittedFrame(&m));
+            if (marked != 1 or box.h > sz[1] or !h.contains(got, "/dev/nvme0n1") or
+                !h.contains(got, "ERASE whole disk") or !h.contains(got, "Yes"))
+            {
+                std.debug.print("{s} at {d}x{d}:\n{s}\n", .{ key, sz[0], sz[1], got });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }
+}
+
 fn hasRail(w: i64, hh: i64) bool {
-    return h.contains(h.stripSgr(wizardAt("review", w, hh).fittedFrame()), "install steps");
+    return h.contains(h.stripSgr(views.fittedFrame(&wizardAt("review", w, hh))), "install steps");
 }
 
 fn hasBanner(w: i64, hh: i64) bool {
     // The wordmark rows use a half block; the progress bar does not.
-    return h.contains(wizardAt("review", w, hh).fittedFrame(), "▀");
+    return h.contains(views.fittedFrame(&wizardAt("review", w, hh)), "▀");
 }
 
 // Chrome is spent on the grid it fits: a merely short terminal keeps the rail
@@ -120,7 +145,7 @@ test "a short grid scrolls the rail" {
     for ([_][2]i64{ .{ 80, 24 }, .{ 80, 25 }, .{ 100, 24 } }) |sz| {
         for ([_][]const u8{ "keyboard", "disk", "hostname", "administrator" }) |key| {
             const m = wizardAt(key, sz[0], sz[1]);
-            const got = lower(h.stripSgr(m.fittedFrame()));
+            const got = lower(h.stripSgr(views.fittedFrame(&m)));
             for ([_][]const u8{ m.cur().title, "install steps", key }) |want| {
                 h.expectContains(got, lower(want)) catch |err| {
                     std.debug.print("{s} at {d}x{d}\n", .{ key, sz[0], sz[1] });

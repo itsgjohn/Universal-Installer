@@ -29,4 +29,4 @@ src/color.zig follows the colour profile detection of colorprofile
 Inc.) and the palette conversion of x/ansi (github.com/charmbracelet/x,
 MIT, Copyright (c) Charmbracelet, Inc.).
 
-Their license texts are in licenses/.
+Their copyright lines and the MIT license text are in licenses/MIT.txt.

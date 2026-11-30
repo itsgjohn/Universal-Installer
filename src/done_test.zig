@@ -2,7 +2,7 @@
 const std = @import("std");
 const t = std.testing;
 const app = @import("app.zig");
-const system = @import("system.zig");
+const hardware = @import("hardware.zig");
 const update = @import("update.zig");
 const h = @import("testing.zig");
 
@@ -42,6 +42,6 @@ test "applyExit runs commands every live medium ships" {
     const real = app.runner;
     app.runner = record;
     defer app.runner = real;
-    for ([_][]const u8{ "reboot", "poweroff", "shell", "" }) |action| system.applyExit(action);
+    for ([_][]const u8{ "reboot", "poweroff", "shell", "" }) |action| hardware.applyExit(action);
     try t.expectEqualStrings("reboot, poweroff", try std.mem.join(app.arena, ", ", ran.items));
 }

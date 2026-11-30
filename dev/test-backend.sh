@@ -30,7 +30,7 @@ run() {
 	fn=$1
 	shift
 	status=0
-	out=$(cd "$tmp/work" && env VOID_FONT_CATALOG="$root/data/fonts.tsv" "$@" \
+	out=$(cd "$tmp/work" && env "$@" \
 		"$SH" -c 'set -eu; . "$1"; "$2"' test "$root/backend/lib.sh" "$fn" \
 		2>"$tmp/err") || status=$?
 	err=$(cat "$tmp/err")
@@ -88,19 +88,10 @@ run keep_fonts
 is "fonts: nothing chosen, empty"
 run keep_fonts 'VOID_FONT_PACKAGES=font-inter Fonts-TLWG font-inter'
 is "fonts: ticked packages" "$head" font-inter Fonts-TLWG
-run keep_fonts VOID_FONT_PACKAGES=font-hack-ttf 'VOID_FONT_SANS=Inter' \
-	'VOID_FONT_SERIF=Noto Serif' 'VOID_FONT_MONO=Hack'
-is "fonts: defaults add their packages" "$head" font-hack-ttf font-inter noto-fonts-ttf
-run keep_fonts 'VOID_FONT_SANS=Noto Sans'
-is "fonts: a default alone" "$head" noto-fonts-ttf
-run keep_fonts 'VOID_FONT_SANS=No Such Font'
-refused "fonts: unknown default" 'not in the catalog: No Such Font'
-run keep_fonts 'VOID_FONT_SANS=Noto'
-refused "fonts: part of a name" 'not in the catalog: Noto'
+run keep_fonts VOID_FONT_SANS=Inter 'VOID_FONT_SERIF=Noto Serif'
+is "fonts: defaults add no packages of their own"
 run keep_fonts 'VOID_FONT_PACKAGES=font-*'
 refused "fonts: a glob is refused" 'bad name: font-*'
-run keep_fonts VOID_FONT_SANS=Inter VOID_FONT_CATALOG="$tmp/missing"
-refused "fonts: missing catalog" 'catalog not readable'
 
 run font_conf
 is "fontconfig: nothing chosen, empty"
@@ -127,8 +118,17 @@ if command -v xmllint >/dev/null; then
 		bad "fontconfig: not well-formed: $(cat "$tmp/err")"
 	fi
 fi
-run font_conf 'VOID_FONT_SERIF=No Such Font'
-refused "fontconfig: unknown default" 'not in the catalog'
+run font_conf 'VOID_FONT_SERIF=A <B> & C'
+is "fontconfig: the family is escaped" \
+	'<?xml version="1.0"?>' \
+	'<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">' \
+	'<!-- Written by the installer: the default fonts. -->' \
+	'<fontconfig>' \
+	'  <alias>' \
+	'    <family>serif</family>' \
+	'    <prefer><family>A &lt;B&gt; &amp; C</family></prefer>' \
+	'  </alias>' \
+	'</fontconfig>'
 
 if [ "$(ls -A "$tmp/work")" = stray-file ]; then
 	ok
@@ -136,8 +136,8 @@ else
 	bad "a function created a file"
 fi
 
-# The hook, run as the backend runs it: it finds the catalog by itself, logs the
-# four files and writes none of them.
+# The hook, run as the backend runs it: it logs the four files and writes none of
+# them.
 state() { ls -ld /etc/void /etc/void/keep.d/* /etc/fonts/local.conf 2>&1 || true; }
 before=$(state)
 hook() {
@@ -153,7 +153,8 @@ logs() {
 		bad "hook log lacks: $1"
 	fi
 }
-hook VOID_LOCALE=de_DE.UTF-8 VOID_KEYMAP=de VOID_XKB_LAYOUT=de VOID_FONT_SANS=Inter
+hook VOID_LOCALE=de_DE.UTF-8 VOID_KEYMAP=de VOID_XKB_LAYOUT=de VOID_FONT_SANS=Inter \
+	VOID_FONT_PACKAGES=font-inter
 if [ "$status" -eq 0 ]; then ok; else bad "hook status $status: $out"; fi
 logs '@@STEP configure'
 logs '[configure] would write /etc/void/keep.d/locales:'
@@ -166,8 +167,8 @@ logs '[configure]       <prefer><family>Inter</family></prefer>'
 hook VOID_LOCALE=de_DE.UTF-8
 logs '[configure] /etc/void/keep.d/fonts: nothing chosen, would not write'
 logs '[configure] /etc/fonts/local.conf: nothing chosen, would not write'
-hook VOID_FONT_SANS=Nope
-if [ "$status" -ne 0 ]; then ok; else bad "hook accepted an unknown font"; fi
+hook 'VOID_FONT_PACKAGES=font-*'
+if [ "$status" -ne 0 ]; then ok; else bad "hook accepted a bad package name"; fi
 if [ "$(state)" = "$before" ] && [ "$(ls -A "$tmp/work")" = stray-file ]; then
 	ok
 else

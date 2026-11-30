@@ -2,9 +2,12 @@
 const std = @import("std");
 const t = std.testing;
 const app = @import("app.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
+const lists = @import("lists.zig");
+const net = @import("net.zig");
 const model = @import("model.zig");
 const h = @import("testing.zig");
+const layout = @import("layout.zig");
 
 test "normalize time zone" {
     const e = h.Env.init();
@@ -16,21 +19,21 @@ test "normalize time zone" {
         .{ "UTC+0", "UTC" },
         .{ "auto", "auto" },
     };
-    for (cases) |c| try t.expectEqualStrings(c[1], system.normalizeTimezone(c[0]).ok);
+    for (cases) |c| try t.expectEqualStrings(c[1], lists.normalizeTimezone(c[0]).ok);
 }
 
 test "normalize time zone rejects unknown values" {
     const e = h.Env.init();
     defer e.deinit();
     for ([_][]const u8{ "UTC-15", "UTC-3:30", "Not/A_Zone", "../UTC", "/usr/share/zoneinfo/UTC" }) |input| {
-        try t.expect(system.normalizeTimezone(input) == .err);
+        try t.expect(lists.normalizeTimezone(input) == .err);
     }
 }
 
 test "time zone offset aliases are searchable and explain Etc signs" {
     const e = h.Env.init();
     defer e.deinit();
-    const aliases = system.timezoneOffsetAliases(&.{
+    const aliases = lists.timezoneOffsetAliases(&.{
         .{ .key = "Etc/GMT+3", .label = "" },
         .{ .key = "Etc/GMT-14", .label = "" },
     });
@@ -45,24 +48,24 @@ test "time zone offset aliases are searchable and explain Etc signs" {
 }
 
 test "other Wi-Fi backend" {
-    try t.expectEqualStrings("wpa_supplicant", system.otherWifiBackend("iwd"));
-    try t.expectEqualStrings("iwd", system.otherWifiBackend("wpa_supplicant"));
+    try t.expectEqualStrings("wpa_supplicant", net.otherWifiBackend("iwd"));
+    try t.expectEqualStrings("iwd", net.otherWifiBackend("wpa_supplicant"));
     // Unknown reads as "not wpa_supplicant", so the fallback is wpa_supplicant.
-    try t.expectEqualStrings("wpa_supplicant", system.otherWifiBackend(""));
+    try t.expectEqualStrings("wpa_supplicant", net.otherWifiBackend(""));
 }
 
 test "active Wi-Fi backend" {
     const e = h.Env.init();
     defer e.deinit();
     app.paths.wifi_conf = app.join(&.{ e.dir, "/wifi-backend.conf" });
-    try t.expectEqualStrings("iwd", system.activeWifiBackend());
+    try t.expectEqualStrings("iwd", net.activeWifiBackend());
     const cases = [_]h.KV{
         .{ "[device]\nwifi.backend=iwd\n", "iwd" },
         .{ "[device]\n  wifi.backend = wpa_supplicant\n", "wpa_supplicant" },
     };
     for (cases) |c| {
         try std.Io.Dir.cwd().writeFile(t.io, .{ .sub_path = app.paths.wifi_conf, .data = c[0] });
-        try t.expectEqualStrings(c[1], system.activeWifiBackend());
+        try t.expectEqualStrings(c[1], net.activeWifiBackend());
     }
 }
 
@@ -77,7 +80,7 @@ const lsblk_second_disk_mbr =
 test "second disk lists NTFS and unformatted partitions" {
     const e = h.Env.init();
     defer e.deinit();
-    const p = system.parseDiskParts(lsblk_second_disk_mbr);
+    const p = disks.parseDiskParts(lsblk_second_disk_mbr);
     try t.expectEqual(2, p.parts.len);
     try t.expect(p.windows);
     try t.expectEqualStrings("Windows (NTFS)", p.parts[0].dev);
@@ -89,7 +92,7 @@ test "second disk free space is reported though alongside is blocked" {
     const e = h.Env.init();
     defer e.deinit();
     e.stubBackend("sectorsize 512\nregion 3074048 6291455 1571\nverdict no-gpt\nmessage /dev/loop1 has a 'dos' partition table; alongside needs GPT.");
-    const r = system.probeAlongside("/dev/loop1");
+    const r = disks.probeAlongside("/dev/loop1");
     try t.expectEqualStrings("no-gpt", r.verdict);
     try t.expect(r.free_g > 0);
     try t.expectEqual(3074048, r.region_start);
@@ -100,12 +103,12 @@ test "create-esp offers a dedicated free-space install" {
     const e = h.Env.init();
     defer e.deinit();
     e.stubBackend("sectorsize 512\nregion 8390656 62912511 26622\nverdict create-esp\nmessage no existing EFI System Partition on /dev/loop0.");
-    const r = system.probeAlongside("/dev/loop0");
+    const r = disks.probeAlongside("/dev/loop0");
     try t.expectEqualStrings("create-esp", r.verdict);
     try t.expect(r.free_g > 0);
     try t.expectEqual(8390656, r.region_start);
 
-    const dl: system.DiskLayout = .{ .parts = &.{.{ .dev = "data", .fs = "ntfs" }}, .gpt = true, .windows = true, .probe_verdict = "create-esp", .free_g = 25 };
+    const dl: disks.DiskLayout = .{ .parts = &.{.{ .dev = "data", .fs = "ntfs" }}, .gpt = true, .windows = true, .probe_verdict = "create-esp", .free_g = 25 };
     const choices = model.diskStrategyChoices(dl);
     try t.expectEqual(0, choices.disabled.len);
     try t.expectEqualStrings("alongside", choices.items[0].key);
@@ -113,5 +116,5 @@ test "create-esp offers a dedicated free-space install" {
 
     var m = h.strategy("alongside");
     m.probe_verdict = "create-esp";
-    try t.expectEqualStrings("dedicated", m.espMode());
+    try t.expectEqualStrings("dedicated", layout.espMode(&m));
 }

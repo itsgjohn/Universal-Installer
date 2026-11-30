@@ -4,12 +4,16 @@
 const std = @import("std");
 const app = @import("app.zig");
 const ui = @import("ui.zig");
-const system = @import("system.zig");
+const catalog = @import("catalog.zig");
+const disks = @import("disks.zig");
+const hardware = @import("hardware.zig");
+const net = @import("net.zig");
+const xkb = @import("xkb.zig");
 const custom = @import("custom.zig");
 const model = @import("model.zig");
 
 pub const Model = model.Model;
-pub const Part = system.Part;
+pub const Part = disks.Part;
 const t = std.testing;
 
 pub const Env = struct {
@@ -36,11 +40,12 @@ pub const Env = struct {
         app.paths.xkb_rules = "/nonexistent";
         // The built-in font catalog, whatever the shell exports.
         map.put("VOID_FONT_CATALOG", "") catch app.oom();
-        system.hw_cache = null;
-        system.net_iface = null;
-        system.xkb_rules = null;
-        system.xkb_layouts = null;
-        system.xkb_variants = .empty;
+        hardware.hw_cache = null;
+        net.net_iface = null;
+        xkb.xkb_rules = null;
+        xkb.xkb_layouts = null;
+        xkb.xkb_variants = .empty;
+        catalog.loadFontCatalog() catch unreachable; // the built-in copy
         ui.ascii = false;
         ui.nerd = true;
         ui.g = .{};
@@ -102,9 +107,7 @@ pub fn envHas(env: []const []const u8, want: []const u8) bool {
     return false;
 }
 
-pub fn contains(s: []const u8, needle: []const u8) bool {
-    return std.mem.indexOf(u8, s, needle) != null;
-}
+pub const contains = @import("strings.zig").contains;
 
 pub fn expectContains(s: []const u8, needle: []const u8) !void {
     if (!contains(s, needle)) {

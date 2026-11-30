@@ -4,9 +4,13 @@
 const std = @import("std");
 const app = @import("app.zig");
 const i18n = @import("i18n.zig");
-const system = @import("system.zig");
+const lists = @import("lists.zig");
+const net = @import("net.zig");
 const accounts = @import("accounts.zig");
 const model = @import("model.zig");
+const custom = @import("custom.zig");
+const fonts = @import("fonts.zig");
+const layout = @import("layout.zig");
 const Model = model.Model;
 
 const eql = std.mem.eql;
@@ -16,19 +20,19 @@ pub const Env = accounts.Env;
 /// The VOID_* environment the backend reads (see README.md), best effort. The
 /// install itself uses installEnvChecked.
 pub fn installEnv(m: *const Model) []const []const u8 {
-    return m.installEnvChecked().env;
+    return installEnvChecked(m).env;
 }
 
 pub fn installEnvChecked(m: *const Model) Env {
     // Comma lists, main layout first, one variant slot per layout.
-    const xkb = m.xkbLayouts();
+    const xkb = m.xkbLayouts(app.arena);
     const layouts = app.arena.alloc([]const u8, xkb.len) catch app.oom();
     const variants = app.arena.alloc([]const u8, xkb.len) catch app.oom();
     for (xkb, layouts, variants) |x, *l, *v| {
         l.* = x.layout;
         v.* = x.variant;
     }
-    const timezone = switch (system.normalizeTimezone(def(m.picks.get("timezone"), model.default_timezone))) {
+    const timezone = switch (lists.normalizeTimezone(def(m.picks.get("timezone"), model.default_timezone))) {
         .ok => |v| v,
         .err => |e| return .{ .err = app.print("time zone: {s}", .{e}) },
     };
@@ -52,12 +56,12 @@ pub fn installEnvChecked(m: *const Model) Env {
     put(&env, "VOID_XKB_VARIANT", std.mem.join(app.arena, ",", variants) catch app.oom());
     put(&env, "VOID_XKB_OPTIONS", m.xkbOptions());
     put(&env, "VOID_LOCALE", def(m.picks.get("locale"), model.default_locale));
-    put(&env, "VOID_EXTRA_LOCALES", m.picks.get(model.extraKey("locale")));
-    env.appendSlice(app.arena, m.fontsEnv()) catch app.oom();
+    put(&env, "VOID_EXTRA_LOCALES", std.mem.join(app.arena, " ", m.picks.extras("locale")) catch app.oom());
+    env.appendSlice(app.arena, fonts.fontsEnv(m)) catch app.oom();
     put(&env, "VOID_LANG", i18n.lang());
     put(&env, "VOID_TIMEZONE", timezone);
     // An offline live medium carries its own package repository.
-    if (system.offlineRepo()) |path| {
+    if (net.offlineRepo()) |path| {
         put(&env, "VOID_ONLINE", "0");
         put(&env, "VOID_OFFLINE_REPO", path);
     } else {
@@ -69,16 +73,16 @@ pub fn installEnvChecked(m: *const Model) Env {
     }
     // A custom install names its partitions; the others hand over sizes.
     if (eql(u8, strategy, "custom")) {
-        env.appendSlice(app.arena, m.customEnv()) catch app.oom();
+        env.appendSlice(app.arena, custom.customEnv(m)) catch app.oom();
     } else {
         put(&env, "VOID_ESP_GIB", app.print("{d}", .{m.esp_g}));
         put(&env, "VOID_SWAP_GIB", app.print("{d}", .{m.swap_g}));
-        put(&env, "VOID_ESP_MODE", m.espMode());
+        put(&env, "VOID_ESP_MODE", layout.espMode(m));
     }
     // Alongside gets either a free region or a resize request, never both. After
     // a resize the backend re-probes the gap itself.
     if (eql(u8, strategy, "alongside")) {
-        if (m.carving()) {
+        if (layout.carving(m)) {
             put(&env, "VOID_RESIZE_PART", m.resize_parts[@intCast(m.carve_part)].dev);
             put(&env, "VOID_RESIZE_TAKE_MIB", app.print("{d}", .{m.carve_take_mib}));
         } else if (m.region_end > 0) {
@@ -102,7 +106,7 @@ pub fn installEnvChecked(m: *const Model) Env {
             if (m.reclaim.len > 0 or m.retried) put(&env, "VOID_RECLAIM_LEFTOVERS", "1");
         }
     }
-    const account = m.accountsEnv();
+    const account = accounts.accountsEnv(m);
     if (account.err) |e| return .{ .env = env.items, .err = e };
     env.appendSlice(app.arena, account.env) catch app.oom();
     return .{ .env = env.items };

@@ -25,7 +25,8 @@ pub const Paths = struct {
     keymaps: []const u8 = "/usr/share/kbd/keymaps",
     xkb_rules: []const u8 = "/usr/share/X11/xkb/rules/base.lst",
     zoneinfo: []const u8 = "/usr/share/zoneinfo",
-    /// The font catalog; "" reads VOID_FONT_CATALOG, then the built-in copy.
+    /// The font catalog; "" reads VOID_FONT_CATALOG, then the built-in copy
+    /// (catalog.loadFontCatalog).
     font_catalog: []const u8 = "",
     install_log: []const u8 = "/var/log/void-install.log",
 };

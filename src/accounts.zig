@@ -118,7 +118,7 @@ pub fn loadAccountsStep(m: *Model, key: []const u8) void {
         } else {
             a.people_cursor = ui.clamp(a.people_cursor, 0, len(a.people) + 1);
         }
-        m.resetPersonForm();
+        resetPersonForm(m);
     }
 }
 
@@ -188,7 +188,7 @@ pub fn adminAccountKey(m: *Model, k: []const u8) void {
     if (eql(u8, k, "enter")) {
         switch (a.admin_field) {
             0 => {
-                if (m.validateUniqueAccountName(a.admin_name, false)) |err| {
+                if (validateUniqueAccountName(m, a.admin_name, false)) |err| {
                     a.admin_err = err;
                     return;
                 }
@@ -208,13 +208,13 @@ pub fn adminAccountKey(m: *Model, k: []const u8) void {
                         a.admin_err = i18n.t("password cannot be empty");
                         return;
                     }
-                    m.commitAdministrator();
+                    commitAdministrator(m);
                     return;
                 }
                 a.admin_field = 3;
             },
             else => {
-                if (!m.administratorValid()) return;
+                if (!administratorValid(m)) return;
                 if (a.admin_password.len == 0) {
                     a.admin_field = 2;
                     a.admin_err = i18n.t("password cannot be empty");
@@ -233,7 +233,7 @@ pub fn adminAccountKey(m: *Model, k: []const u8) void {
                     a.admin_field = 2;
                     return;
                 };
-                m.commitAdministrator();
+                commitAdministrator(m);
             },
         }
         a.admin_err = "";
@@ -251,7 +251,7 @@ pub fn adminAccountKey(m: *Model, k: []const u8) void {
 pub fn administratorValid(m: *Model) bool {
     const a = &m.accounts;
     a.admin_full_name = trim(a.admin_full_name);
-    if (m.validateUniqueAccountName(a.admin_name, false)) |err| {
+    if (validateUniqueAccountName(m, a.admin_name, false)) |err| {
         a.admin_field = 0;
         a.admin_err = err;
         return false;
@@ -265,7 +265,7 @@ pub fn administratorValid(m: *Model) bool {
 }
 
 pub fn commitAdministrator(m: *Model) void {
-    if (!m.administratorValid()) return;
+    if (!administratorValid(m)) return;
     const a = &m.accounts;
     m.picks.put("username", a.admin_name);
     m.picks.put("password", "set");
@@ -356,7 +356,7 @@ pub fn otherPeopleKey(m: *Model, k: []const u8) void {
             a.people_cursor = ui.clamp(a.people_cursor + 1, 0, max);
         } else if (eql(u8, k, "a")) {
             a.people_adding = true;
-            m.resetPersonForm();
+            resetPersonForm(m);
         } else if (isAny(k, &.{ "d", "delete" })) {
             if (a.people_cursor < len(a.people)) {
                 const at: usize = @intCast(a.people_cursor);
@@ -367,7 +367,7 @@ pub fn otherPeopleKey(m: *Model, k: []const u8) void {
             if (a.people_cursor < len(a.people)) return;
             if (a.people_cursor == len(a.people)) {
                 a.people_adding = true;
-                m.resetPersonForm();
+                resetPersonForm(m);
             } else {
                 m.advance();
             }
@@ -377,7 +377,7 @@ pub fn otherPeopleKey(m: *Model, k: []const u8) void {
 
     if (eql(u8, k, "esc")) {
         a.people_adding = false;
-        m.resetPersonForm();
+        resetPersonForm(m);
         return;
     }
     if (isAny(k, &.{ "tab", "down" })) {
@@ -400,7 +400,7 @@ pub fn otherPeopleKey(m: *Model, k: []const u8) void {
     if (eql(u8, k, "enter")) {
         switch (a.person_field) {
             0 => {
-                if (m.validateUniqueAccountName(a.person_name, true)) |err| {
+                if (validateUniqueAccountName(m, a.person_name, true)) |err| {
                     a.person_err = err;
                     return;
                 }
@@ -415,7 +415,7 @@ pub fn otherPeopleKey(m: *Model, k: []const u8) void {
                 a.person_field = 3;
             },
             else => {
-                if (m.validateUniqueAccountName(a.person_name, true)) |err| {
+                if (validateUniqueAccountName(m, a.person_name, true)) |err| {
                     a.person_field = 0;
                     a.person_err = err;
                     return;
@@ -453,7 +453,7 @@ pub fn otherPeopleKey(m: *Model, k: []const u8) void {
                 a.people = std.mem.concat(app.arena, Account, &.{ a.people, &.{person} }) catch app.oom();
                 a.people_adding = false;
                 a.people_cursor = len(a.people);
-                m.resetPersonForm();
+                resetPersonForm(m);
             },
         }
         a.person_err = "";

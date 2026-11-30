@@ -44,7 +44,7 @@ disk you picked. In development, only ever point it at a disk image.
 | `VOID_HOOK_DELAY` | Seconds each placeholder stage pauses (default 1). |
 | `VOID_ASCII=1` | Plain ASCII glyphs. |
 | `VOID_SESSION=graphical`, `VOID_XKB`, `VOID_KB_PRESET` | Used by a Wayland kiosk session to relaunch under the chosen keyboard layout (see Keyboard relaunch). |
-| `VOID_FONT_CATALOG` | A font catalog file to use instead of the shipped one. |
+| `VOID_FONT_CATALOG` | A font catalog file to use instead of the built-in one (unreadable: error). |
 | `ZIG_CACHE_DIR`, `ZIG_PREFIX` | `dev/demo.sh` only: build directories (default `/tmp/zig-cache`, `/tmp/zig-out`). |
 
 ## Files
@@ -58,7 +58,10 @@ All sources are in `src/`.
 | `ui.zig`, `banner.zig`, `picker.zig`, `views.zig`, `part_view.zig` | Palette and screens. `ui.product_name` is the product name; the block-art wordmarks in `banner.zig` spell it too. |
 | `custom.zig` | Custom partition screen, its validation and environment. |
 | `fonts.zig` | The Fonts step. |
-| `system.zig`, `app.zig` | Everything that runs a command: lists, hardware, disks, Wi-Fi, backend handoff. `app.zig` is where tests replace the outside world. |
+| `lists.zig`, `xkb.zig` | Keymap, locale and time zone lists; XKB rules, the console to XKB mapping and the relaunch file. |
+| `disks.zig`, `net.zig`, `hardware.zig` | Disk and backend probes; Wi-Fi and connectivity; the hardware probe and reboot or power-off. |
+| `catalog.zig`, `strings.zig` | The font catalog parser; text helpers shared by the files above. |
+| `app.zig` | Commands, files and environment, where tests replace the outside world. |
 | `stream.zig` | The backend's process group and its output. |
 | `accounts.zig`, `password.zig` | Account screens; in-process sha512-crypt. |
 | `term.zig`, `keys.zig`, `color.zig` | Raw mode, drawing, input, and colour reduction for the console. |
@@ -75,10 +78,15 @@ lists. `dev/gen-width-table.sh` regenerates `src/width_table.zig`.
 
 ## Flow
 
-welcome → keyboard → locale → fonts → time zone → network → hardware → target
-disk → where to install → disk layout *or* custom partition → hostname →
-administrator → root account → other people → encryption → review → install →
+welcome → keyboard → switch key (2+ layouts) → locale → fonts → time zone →
+network → hardware → target disk → where to install → disk layout *or* custom
+partition → hostname → administrator → root account → other people →
+encryption → review → install →
 done
+
+On Review, `↑↓` or `j`/`k` moves over the rows and `enter` edits the step under
+the cursor while No is selected. `←→` or `y` selects Yes, and `enter` then
+installs; moving the cursor selects No again.
 
 ## Keyboard, languages and fonts
 
@@ -87,9 +95,10 @@ choices; the Image project's prune tool removes the rest on every deployment.
 
 - **Keyboard**: `enter` picks the main layout, which is also the console keymap.
   `tab` (or `space` outside a search) adds more layouts. With two or more
-  distinct XKB layouts, a follow-up asks for the switch key: Super+Space
-  (default), Alt+Shift, Ctrl+Shift or Caps Lock. `esc` there returns to the
-  layouts.
+  distinct XKB layouts, the next step, "Switch key", asks for the keys that
+  switch between them: Super+Space (default), Alt+Shift, Ctrl+Shift or Caps
+  Lock. `esc` there returns to the layouts. With one layout the step is left out
+  and nothing is sent.
 - **Locale**: `enter` picks the main language, `tab` or `space` keeps extras.
 - In both lists `/` searches, and kept entries move to the top.
 - **Fonts**: families grouped as Sans, Serif, Monospace, CJK / script and
@@ -116,10 +125,11 @@ languages and starting state (`sans`, `serif`, `mono`, `keep` or `-`); the file
 header describes the format. Only packages from the Void main repository belong
 in it.
 
-The TUI has a copy built in, and `VOID_FONT_CATALOG` replaces it. The backend
-reads the file too, to find the default fonts' packages: it uses
-`VOID_FONT_CATALOG`, else `data/fonts.tsv` beside `backend/`. So the live
-medium must ship that file, and a rebuild is needed to update the built-in copy.
+The TUI has a copy built in, and `VOID_FONT_CATALOG` replaces it. The TUI reads
+the catalog once at startup; a `VOID_FONT_CATALOG` that cannot be read stops it
+with an error instead of falling back to the built-in copy. A rebuild is needed
+to update the built-in copy. The backend does not read the catalog: it takes the
+packages from `VOID_FONT_PACKAGES`.
 
 ### Keyboard relaunch
 
@@ -129,7 +139,9 @@ writes `/tmp/void-xkb` and exits. The file has one value per line: console
 keymap, XKB layout, XKB variant, extra keymaps (space list) and switch key. The
 session reads the first three, relaunches with that layout and sets
 `VOID_KB_PRESET` to the console keymap; the installer then reads the last two
-back and starts after the keyboard step.
+back, skips the keyboard step and, with two or more layouts, starts at the
+switch key. The saved switch key is the default (or an earlier pick), because
+the relaunch happens before that step.
 
 ## Where to install
 
@@ -175,12 +187,11 @@ language and font choices:
 | --- | --- |
 | `/etc/void/keep.d/locales` | `keep_locales`: chosen locales, plus `C`, `POSIX`, `en_US.UTF-8`. |
 | `/etc/void/keep.d/keymaps` | `keep_keymaps`: console keymap and XKB layouts, plus `us`. |
-| `/etc/void/keep.d/fonts` | `keep_fonts`: kept packages and the default fonts' packages. Not written when empty. |
+| `/etc/void/keep.d/fonts` | `keep_fonts`: the packages in `VOID_FONT_PACKAGES`, which includes the default fonts'. Not written when empty. |
 | `/etc/fonts/local.conf` | `font_conf`: fontconfig preferences for the default fonts. |
 
 A keep file has a comment line, then one entry per line. A name with characters
-outside `A-Za-z0-9_.@+-` fails the stage, as does a default font that is not in
-the catalog.
+outside `A-Za-z0-9_.@+-` fails the stage.
 
 Probes: `probe alongside <disk>` prints `region <start> <end> <MiB>`,
 `verdict <ok|none|no-gpt|no-esp|create-esp|error>`, `message <text>` and

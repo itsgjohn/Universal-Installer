@@ -55,41 +55,18 @@ keep_keymaps() (
 	keep_file ${VOID_KEYMAP:-} $layouts us
 )
 
-# font_package <family> prints the catalog's package for a font family.
-# VOID_FONT_CATALOG overrides the catalog path, which is relative to the hook.
-font_package() (
-	catalog=${VOID_FONT_CATALOG:-$(dirname -- "$0")/../../data/fonts.tsv}
-	[ -r "$catalog" ] || {
-		echo "font catalog not readable: $catalog" >&2
-		exit 1
-	}
-	awk -F '\t' -v family="$1" '
-		!/^#/ && $1 == family { print $2; found = 1; exit }
-		END { exit !found }
-	' "$catalog" || {
-		echo "font not in the catalog: $1" >&2
-		exit 1
-	}
-)
-
-# keep_fonts prints the ticked font packages and those of the default fonts.
+# keep_fonts prints the font packages to keep. The TUI's list already holds the
+# default fonts' packages.
 keep_fonts() (
 	set -f
-	packages=${VOID_FONT_PACKAGES:-}
-	for family in "${VOID_FONT_SANS:-}" "${VOID_FONT_SERIF:-}" "${VOID_FONT_MONO:-}"; do
-		[ -n "$family" ] || continue
-		package=$(font_package "$family") || exit 1
-		packages="$packages $package"
-	done
-	# shellcheck disable=SC2086
-	keep_file $packages
+	# shellcheck disable=SC2086 # a space list, split on purpose
+	keep_file ${VOID_FONT_PACKAGES:-}
 )
 
 # font_alias <generic> <family> prints one fontconfig preference; nothing for an
 # empty family.
 font_alias() (
 	[ -n "$2" ] || exit 0
-	font_package "$2" >/dev/null || exit 1
 	family=$(printf '%s' "$2" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
 	printf '  <alias>\n    <family>%s</family>\n    <prefer><family>%s</family></prefer>\n  </alias>\n' \
 		"$1" "$family"
@@ -98,9 +75,9 @@ font_alias() (
 # font_conf prints /etc/fonts/local.conf for the default fonts, or nothing when
 # none was chosen.
 font_conf() (
-	sans=$(font_alias sans-serif "${VOID_FONT_SANS:-}") || exit 1
-	serif=$(font_alias serif "${VOID_FONT_SERIF:-}") || exit 1
-	mono=$(font_alias monospace "${VOID_FONT_MONO:-}") || exit 1
+	sans=$(font_alias sans-serif "${VOID_FONT_SANS:-}")
+	serif=$(font_alias serif "${VOID_FONT_SERIF:-}")
+	mono=$(font_alias monospace "${VOID_FONT_MONO:-}")
 	[ -n "$sans$serif$mono" ] || exit 0
 	printf '%s\n' '<?xml version="1.0"?>' \
 		'<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">' \

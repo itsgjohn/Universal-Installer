@@ -3,7 +3,7 @@
 const std = @import("std");
 const t = std.testing;
 const app = @import("app.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
 const install = @import("install.zig");
 const model = @import("model.zig");
 const update = @import("update.zig");
@@ -20,7 +20,7 @@ const p3 = "/dev/nvme0n1p3";
 test "the stub backend runs every stage" {
     const e = h.Env.init();
     defer e.deinit();
-    e.setenv("VOID_BACKEND", system.default_backend);
+    e.setenv("VOID_BACKEND", disks.default_backend);
     e.setenv("VOID_HOOK_DELAY", "0");
     app.paths.runtime_dir = e.dir;
     var m = custom_test.customModel(p1, p3);
@@ -49,11 +49,11 @@ test "the stub backend runs every stage" {
 test "the stub probe blocks alongside honestly" {
     const e = h.Env.init();
     defer e.deinit();
-    e.setenv("VOID_BACKEND", system.default_backend);
-    const r = system.probeAlongside("/nonexistent");
+    e.setenv("VOID_BACKEND", disks.default_backend);
+    const r = disks.probeAlongside("/nonexistent");
     try t.expectEqualStrings("error", r.verdict);
     try h.expectContains(r.message, "not implemented");
-    try t.expectEqual(0, system.probeResize("/nonexistent").len);
+    try t.expectEqual(0, disks.probeResize("/nonexistent").len);
 }
 
 // A retry may wipe a once-blank disk only if the failed run got far enough to

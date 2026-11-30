@@ -5,13 +5,13 @@ const std = @import("std");
 const app = @import("app.zig");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
 const banner = @import("banner.zig");
 const views = @import("views.zig");
 const accounts = @import("accounts.zig");
 const model = @import("model.zig");
 const Model = model.Model;
-const Part = system.Part;
+const Part = disks.Part;
 
 const eql = std.mem.eql;
 const def = accounts.def;
@@ -38,7 +38,7 @@ pub const State = struct {
 };
 
 fn scan(disk: []const u8) []const Part {
-    return system.sysDiskLayout(disk).parts;
+    return disks.sysDiskLayout(disk).parts;
 }
 
 /// The command the cfdisk action runs.
@@ -55,7 +55,7 @@ pub fn loadCustom(m: *Model) void {
     if (!eql(u8, m.custom.disk, m.disk_dev)) m.custom = .{ .disk = m.disk_dev };
     m.custom.stage = .menu;
     m.custom.err = "";
-    m.rescanCustom();
+    rescanCustom(m);
 }
 
 fn unchanged(old: []const Part, new: []const Part, path: []const u8) bool {
@@ -84,7 +84,7 @@ pub fn findPart(parts: []const Part, path: []const u8) ?Part {
 }
 
 fn isESP(p: Part) bool {
-    return eql(u8, p.ptype, system.esp_type_guid) or eql(u8, p.ptype, system.esp_type_mbr);
+    return eql(u8, p.ptype, disks.esp_type_guid) or eql(u8, p.ptype, disks.esp_type_mbr);
 }
 
 /// Whether lsblk reports a FAT filesystem (an ESP's fs reads "fat32" whether or
@@ -139,7 +139,7 @@ pub fn openCustomPicker(m: *Model, stage: Stage) void {
         if (eql(u8, p.path, chosen)) cursor = @intCast(i);
     }
     m.pick = model.Picker.init(items, true);
-    m.pick.height = ui.clamp(@intCast(items.len), 3, m.listRows());
+    m.pick.height = ui.clamp(@intCast(items.len), 3, views.listRows(m));
     m.pick.cursor = cursor;
     m.pick.fixScroll();
     m.custom.stage = stage;
@@ -175,13 +175,13 @@ pub fn customKey(m: *Model, k: []const u8) model.Cmd {
                 c.err = "";
                 return .{ .cfdisk = m.disk_dev };
             },
-            row_efi => m.openCustomPicker(.pick_efi),
+            row_efi => openCustomPicker(m, .pick_efi),
             row_format => c.format_efi = !c.format_efi,
-            row_root => m.openCustomPicker(.pick_root),
+            row_root => openCustomPicker(m, .pick_root),
             else => {},
         }
     } else if (eql(u8, k, "tab")) {
-        if (m.customBlockReason().len > 0) return .none;
+        if (customBlockReason(m).len > 0) return .none;
         const short = if (std.mem.startsWith(u8, c.root, "/dev/")) c.root["/dev/".len..] else c.root;
         m.picks.put("custom", short);
         m.advance();
@@ -233,7 +233,7 @@ pub fn customBody(m: *const Model, inner: i64) []const u8 {
     }
     b.add(&.{"\n"});
     if (c.err.len > 0) b.add(&.{ wrapped(ui.c_red, inner, ui.cat(&.{ "⚠ ", c.err })), "\n" });
-    const reason = m.customBlockReason();
+    const reason = customBlockReason(m);
     if (reason.len > 0) {
         b.add(&.{wrapped(ui.c_yell, inner, ui.cat(&.{ "⚠ ", reason }))});
     } else {

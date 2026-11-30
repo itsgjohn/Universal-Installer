@@ -3,7 +3,8 @@
 const std = @import("std");
 const t = std.testing;
 const app = @import("app.zig");
-const system = @import("system.zig");
+const lists = @import("lists.zig");
+const xkb = @import("xkb.zig");
 const model = @import("model.zig");
 const h = @import("testing.zig");
 
@@ -63,7 +64,7 @@ test "keymaps are read from the kbd tree" {
         .{ "i386/qwerty/.map.gz", "" },
     });
     try link(app.paths.keymaps, "i386/qwerty/us.map.gz", "alias.map.gz");
-    const got = system.sysKeymaps();
+    const got = lists.sysKeymaps();
     // Promoted defaults lead, the rest stay sorted.
     try expectKeys(&.{ "us", "de", "alias", "br-abnt2" }, got);
     try t.expectEqualStrings("US (QWERTY)", got[0].label);
@@ -103,7 +104,7 @@ test "XKB layouts and variants come from the rules list" {
         .{ "grp", "us", "" },
     };
     for (cases) |c| {
-        const x = system.xkbFromKeymap(c[0]);
+        const x = xkb.xkbFromKeymap(c[0]);
         try t.expectEqualStrings(c[1], x.layout);
         try t.expectEqualStrings(c[2], x.variant);
     }
@@ -131,7 +132,7 @@ test "time zones are read from the zone database" {
     });
     try link(app.paths.zoneinfo, "Europe/London", "GB");
     try link(app.paths.zoneinfo, "Europe", "Europa"); // a directory link
-    const got = system.sysTimezones();
+    const got = lists.sysTimezones();
     try expectKeys(&.{ "UTC", "auto", "America/Argentina/Salta", "Etc/GMT+3", "Europe/London", "GB", "Etc/GMT+3" }, got);
     try t.expectEqualStrings("UTC-3", got[got.len - 1].label);
 }
@@ -155,9 +156,9 @@ test "locales are read from SUPPORTED, then libc-locales" {
         },
     });
     app.paths.libc_locales = app.join(&.{ dir, "/libc-locales" });
-    try expectKeys(&.{ "en_US.UTF-8", "fr_FR.UTF-8" }, system.sysLocales());
+    try expectKeys(&.{ "en_US.UTF-8", "fr_FR.UTF-8" }, lists.sysLocales());
     app.paths.locales_supported = app.join(&.{ dir, "/SUPPORTED" });
-    try expectKeys(&.{ "en_US.UTF-8", "de_DE.UTF-8", "aa_ER" }, system.sysLocales());
+    try expectKeys(&.{ "en_US.UTF-8", "de_DE.UTF-8", "aa_ER" }, lists.sysLocales());
 }
 
 test "missing or empty list files fall back to the system tools" {
@@ -168,9 +169,9 @@ test "missing or empty list files fall back to the system tools" {
     defer app.runner = real;
     // First nothing at all, then trees and files with nothing usable in them.
     for (0..2) |round| {
-        system.xkb_rules = null;
-        system.xkb_layouts = null;
-        system.xkb_variants = .empty;
+        xkb.xkb_rules = null;
+        xkb.xkb_layouts = null;
+        xkb.xkb_variants = .empty;
         if (round == 1) {
             const dir = tree(e, "empty", &.{.{ "file", "" }});
             app.paths.keymaps = dir;
@@ -180,13 +181,13 @@ test "missing or empty list files fall back to the system tools" {
         } else {
             app.paths.zoneinfo = "/nonexistent";
         }
-        try expectKeys(&.{ "us", "de" }, system.sysKeymaps());
-        try expectKeys(&.{ "UTC", "auto", "Europe/Oslo" }, system.sysTimezones());
-        try expectKeys(&.{"nb_NO.UTF-8"}, system.sysLocales());
-        try t.expectEqualStrings("nodeadkeys", system.xkbFromKeymap("se-nodeadkeys").variant);
+        try expectKeys(&.{ "us", "de" }, lists.sysKeymaps());
+        try expectKeys(&.{ "UTC", "auto", "Europe/Oslo" }, lists.sysTimezones());
+        try expectKeys(&.{"nb_NO.UTF-8"}, lists.sysLocales());
+        try t.expectEqualStrings("nodeadkeys", xkb.xkbFromKeymap("se-nodeadkeys").variant);
     }
     app.runner = noTools;
-    try t.expectEqual(0, system.sysKeymaps().len);
-    try t.expectEqual(0, system.sysTimezones().len);
-    try t.expectEqual(0, system.sysLocales().len);
+    try t.expectEqual(0, lists.sysKeymaps().len);
+    try t.expectEqual(0, lists.sysTimezones().len);
+    try t.expectEqual(0, lists.sysLocales().len);
 }

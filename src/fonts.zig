@@ -1,20 +1,24 @@
 // fonts.zig: the Fonts step. The user ticks the font families to keep and picks
 // the default sans, serif and mono; the image's prune tool removes the rest.
-// The catalog is system.fontCatalog (data/fonts.tsv).
+// The catalog is catalog.font_catalog (data/fonts.tsv), parsed once at startup.
 const std = @import("std");
 const app = @import("app.zig");
 const i18n = @import("i18n.zig");
-const system = @import("system.zig");
+const catalog = @import("catalog.zig");
 const picker = @import("picker.zig");
+const strings = @import("strings.zig");
 const ui = @import("ui.zig");
 const model = @import("model.zig");
+const views = @import("views.zig");
 const Model = model.Model;
-const Font = system.Font;
+const Font = catalog.Font;
 
 const eql = std.mem.eql;
+const Allocator = std.mem.Allocator;
 
 pub const State = struct {
-    /// Kept families, defaults included.
+    /// Kept families, defaults included. On the step it is the picker's kept
+    /// set (the defaults are pinned there).
     kept: []const []const u8 = &.{},
     sans: []const u8 = "",
     serif: []const u8 = "",
@@ -43,73 +47,68 @@ const default_keys = [_][3][]const u8{
     .{ "m", "mono", "mono" },
 };
 
-fn has(list: []const []const u8, s: []const u8) bool {
-    for (list) |x| if (eql(u8, x, s)) return true;
-    return false;
-}
+const has = strings.has;
+const add = picker.with;
 
-fn add(list: []const []const u8, s: []const u8) []const []const u8 {
-    if (s.len == 0 or has(list, s)) return list;
-    const out = app.arena.alloc([]const u8, list.len + 1) catch app.oom();
-    @memcpy(out[0..list.len], list);
-    out[list.len] = s;
-    return out;
-}
-
-fn find(catalog: []const Font, family: []const u8) ?Font {
-    for (catalog) |f| if (eql(u8, f.family, family)) return f;
+fn find(rows: []const Font, family: []const u8) ?Font {
+    for (rows) |f| if (eql(u8, f.family, family)) return f;
     return null;
 }
 
 /// The chosen locales: the main one, then the extras.
-fn chosenLocales(m: *const Model) []const []const u8 {
+fn chosenLocales(a: Allocator, m: *const Model) []const []const u8 {
     var out: []const []const u8 = &.{};
     const main = m.picks.get("locale");
-    out = add(out, if (main.len == 0) model.default_locale else main);
-    for (model.words(m.picks.get(model.extraKey("locale")))) |l| out = add(out, l);
+    out = add(a, out, if (main.len == 0) model.default_locale else main);
+    for (m.picks.extras("locale")) |l| out = add(a, out, l);
     return out;
 }
 
 /// Applies the catalog's starting state (once) and ticks the fonts for
-/// locales not seen before. Returns a new state; st is unchanged.
-pub fn seed(st: State, catalog: []const Font, locales: []const []const u8) State {
+/// locales not seen before. Returns a new state, its new lists in a; st is
+/// unchanged.
+pub fn seed(a: Allocator, st: State, rows: []const Font, locales: []const []const u8) State {
     var s = st;
     if (!s.seeded) {
         s.seeded = true;
-        for (catalog) |f| {
+        for (rows) |f| {
             if (eql(u8, f.suggested, "sans") and s.sans.len == 0) s.sans = f.family;
             if (eql(u8, f.suggested, "serif") and s.serif.len == 0) s.serif = f.family;
             if (eql(u8, f.suggested, "mono") and s.mono.len == 0) s.mono = f.family;
-            if (eql(u8, f.suggested, "keep")) s.kept = add(s.kept, f.family);
+            if (eql(u8, f.suggested, "keep")) s.kept = add(a, s.kept, f.family);
         }
     }
     for (locales) |l| {
         if (has(s.langs_seen, l)) continue;
-        s.langs_seen = add(s.langs_seen, l);
-        for (catalog) |f| {
-            if (f.forLocale(l)) s.kept = add(s.kept, f.family);
+        s.langs_seen = add(a, s.langs_seen, l);
+        for (rows) |f| {
+            if (f.forLocale(l)) s.kept = add(a, s.kept, f.family);
         }
     }
     // A default is always kept.
-    for ([_][]const u8{ s.sans, s.serif, s.mono }) |d| s.kept = add(s.kept, d);
+    for ([_][]const u8{ s.sans, s.serif, s.mono }) |d| s.kept = add(a, s.kept, d);
     return s;
 }
 
-/// The fonts as they stand, seeded even when the step was never shown.
-pub fn fontState(m: *const Model) State {
-    return seed(m.fonts, system.fontCatalog(), chosenLocales(m));
+/// The fonts as they stand, seeded even when the step was never shown. Lists
+/// it adds go in a: app.arena to store the result, ui.fa to render it.
+pub fn fontState(m: *const Model, a: Allocator) State {
+    return seed(a, m.fonts, catalog.font_catalog, chosenLocales(a, m));
 }
 
-fn isDefault(st: State, family: []const u8) bool {
-    return family.len > 0 and (eql(u8, family, st.sans) or eql(u8, family, st.serif) or eql(u8, family, st.mono));
+/// The default sans, serif and mono that are set, in app.arena.
+fn defaults(st: State) []const []const u8 {
+    var out: []const []const u8 = &.{};
+    for ([_][]const u8{ st.sans, st.serif, st.mono }) |d| out = add(app.arena, out, d);
+    return out;
 }
 
 /// The list: a header per group, each family once (under its first kind).
-fn items(catalog: []const Font) []const picker.Item {
+fn items(rows: []const Font) []const picker.Item {
     var out: std.ArrayList(picker.Item) = .empty;
     for (groups) |g| {
         var first = true;
-        for (catalog) |f| {
+        for (rows) |f| {
             if (!eql(u8, f.kinds[0], g[0])) continue;
             if (first) app.append(picker.Item, &out, .{ .key = g[0], .label = i18n.t(g[1]), .header = true });
             first = false;
@@ -129,13 +128,18 @@ fn tags(st: State) []const picker.Tag {
 }
 
 pub fn loadFonts(m: *Model) void {
-    m.fonts = m.fontState();
+    m.fonts = fontState(m, app.arena);
     m.fonts.msg = "";
-    m.pick = picker.Picker.init(items(system.fontCatalog()), false);
-    m.pick.grouped = true;
-    m.pick.setMulti("", m.fonts.kept, "", i18n.t("/ search · enter next"));
-    m.pick.tags = tags(m.fonts);
-    m.pick.height = m.listRows();
+    m.pick = picker.Picker.init(items(catalog.font_catalog), false);
+    m.pick.setMulti(.{
+        .sel = .{ .extras = m.fonts.kept },
+        .pinned = defaults(m.fonts),
+        .hint = i18n.t("/ search · enter next"),
+        .tags = tags(m.fonts),
+        .float_kept = false,
+        .count_extras = false,
+    });
+    m.pick.height = views.listRows(m);
 }
 
 /// One key on the Fonts step.
@@ -156,27 +160,21 @@ pub fn fontsKey(m: *Model, k: []const u8) void {
         m.advance();
         return;
     }
-    if (eql(u8, k, "tab") or (!p.searching and eql(u8, k, "space"))) {
-        const it = p.current() orelse return;
-        if (isDefault(m.fonts, it.key)) {
-            m.fonts.msg = i18n.t("a default font is always kept");
-            return;
-        }
-        p.toggle();
-        m.fonts.kept = p.ticked;
-        return;
+    const default_key: ?[3][]const u8 = if (p.searching) null else for (default_keys) |d| {
+        if (eql(u8, k, d[0])) break d;
+    } else null;
+    if (default_key) |d| {
+        setDefault(m, d[1], d[2]);
+    } else {
+        _ = p.update(k);
+        if (p.pinned_hit) m.fonts.msg = i18n.t("a default font is always kept");
     }
-    if (!p.searching) {
-        for (default_keys) |d| {
-            if (eql(u8, k, d[0])) return setDefault(m, d[1], d[2]);
-        }
-    }
-    _ = p.update(k);
+    m.fonts.kept = p.kept();
 }
 
 fn setDefault(m: *Model, kind: []const u8, label: []const u8) void {
     const it = m.pick.current() orelse return;
-    const f = find(system.fontCatalog(), it.key) orelse return;
+    const f = find(catalog.font_catalog, it.key) orelse return;
     if (!f.hasKind(kind)) {
         // Model state outlives the frame arena that tf formats into.
         m.fonts.msg = app.keep(i18n.tf("{s} is not a {s} font", .{ f.family, label }));
@@ -184,10 +182,9 @@ fn setDefault(m: *Model, kind: []const u8, label: []const u8) void {
     }
     const slot = if (eql(u8, kind, "sans")) &m.fonts.sans else if (eql(u8, kind, "serif")) &m.fonts.serif else &m.fonts.mono;
     slot.* = f.family;
-    m.fonts.kept = add(m.fonts.kept, f.family);
-    m.pick.ticked = m.fonts.kept;
-    m.pick.tags = tags(m.fonts);
-    m.pick.refilter();
+    // The old default loses its pin but stays kept.
+    m.pick.setPinned(defaults(m.fonts));
+    m.pick.multi.?.tags = tags(m.fonts);
 }
 
 fn defaultCount(st: State) usize {
@@ -208,10 +205,10 @@ pub fn fontsBody(m: *const Model, w: i64) []const u8 {
 
 /// VOID_FONT_PACKAGES (each package once, catalog order) and the defaults.
 pub fn fontsEnv(m: *const Model) []const []const u8 {
-    const st = m.fontState();
+    const st = fontState(m, app.arena);
     var pkgs: []const []const u8 = &.{};
-    for (system.fontCatalog()) |f| {
-        if (has(st.kept, f.family)) pkgs = add(pkgs, f.package);
+    for (catalog.font_catalog) |f| {
+        if (has(st.kept, f.family)) pkgs = add(app.arena, pkgs, f.package);
     }
     return app.arena.dupe([]const u8, &.{
         app.join(&.{ "VOID_FONT_PACKAGES=", std.mem.join(app.arena, " ", pkgs) catch app.oom() }),
@@ -221,11 +218,12 @@ pub fn fontsEnv(m: *const Model) []const []const u8 {
     }) catch app.oom();
 }
 
-/// Review's fonts line: the three defaults and the kept count.
+/// Review's fonts line: the three defaults and the kept count. Drawn every
+/// frame, so everything goes in the frame arena.
 pub fn fontsReview(m: *const Model) []const u8 {
-    const st = m.fontState();
+    const st = fontState(m, ui.fa);
     var parts: []const []const u8 = &.{};
-    for ([_][]const u8{ st.sans, st.serif, st.mono }) |d| parts = add(parts, d);
-    parts = add(parts, i18n.tf("{d} kept", .{st.kept.len}));
+    for ([_][]const u8{ st.sans, st.serif, st.mono }) |d| parts = add(ui.fa, parts, d);
+    parts = add(ui.fa, parts, i18n.tf("{d} kept", .{st.kept.len}));
     return ui.joinSep(parts, " · ");
 }

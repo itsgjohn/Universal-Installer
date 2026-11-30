@@ -3,11 +3,15 @@ const std = @import("std");
 const t = std.testing;
 const app = @import("app.zig");
 const ui = @import("ui.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
+const net = @import("net.zig");
+const strings = @import("strings.zig");
 const install = @import("install.zig");
 const model = @import("model.zig");
 const update = @import("update.zig");
 const h = @import("testing.zig");
+const layout = @import("layout.zig");
+const views = @import("views.zig");
 const Model = h.Model;
 const Part = h.Part;
 
@@ -32,19 +36,19 @@ test "root carves out swap" {
     const e = h.Env.init();
     defer e.deinit();
     const m = sized(1000, 1, 16);
-    try t.expectEqual(999, m.availRoot());
-    try t.expectEqual(983, byMount(m.layoutSegs(), "/").?.size);
-    try t.expectEqual(16, byFs(m.layoutSegs(), "swap").?.size);
-    for (m.layoutSegs()) |s| try t.expect(!std.mem.eql(u8, s.status, "free"));
+    try t.expectEqual(999, layout.availRoot(&m));
+    try t.expectEqual(983, byMount(layout.layoutSegs(&m), "/").?.size);
+    try t.expectEqual(16, byFs(layout.layoutSegs(&m), "swap").?.size);
+    for (layout.layoutSegs(&m)) |s| try t.expect(!std.mem.eql(u8, s.status, "free"));
 }
 
 test "more swap means less root" {
     const e = h.Env.init();
     defer e.deinit();
     var m = sized(1000, 1, 16);
-    const before = byMount(m.layoutSegs(), "/").?.size;
+    const before = byMount(layout.layoutSegs(&m), "/").?.size;
     m.swap_g = 32;
-    const after = byMount(m.layoutSegs(), "/").?.size;
+    const after = byMount(layout.layoutSegs(&m), "/").?.size;
     try t.expect(after < before);
     try t.expectEqual(967, after);
 }
@@ -53,23 +57,23 @@ test "no swap, no segment" {
     const e = h.Env.init();
     defer e.deinit();
     const m = sized(1000, 1, 0);
-    try t.expectEqual(null, byFs(m.layoutSegs(), "swap"));
-    try t.expectEqual(999, byMount(m.layoutSegs(), "/").?.size);
+    try t.expectEqual(null, byFs(layout.layoutSegs(&m), "swap"));
+    try t.expectEqual(999, byMount(layout.layoutSegs(&m), "/").?.size);
 }
 
 test "swap ceiling" {
     const e = h.Env.init();
     defer e.deinit();
-    try t.expectEqual(64, sized(1000, 1, 0).swapCeil());
-    try t.expectEqual(39 - min_root, sized(40, 1, 0).swapCeil());
-    try t.expectEqual(0, sized(8, 1, 0).swapCeil());
+    try t.expectEqual(64, layout.swapCeil(&sized(1000, 1, 0)));
+    try t.expectEqual(39 - min_root, layout.swapCeil(&sized(40, 1, 0)));
+    try t.expectEqual(0, layout.swapCeil(&sized(8, 1, 0)));
 }
 
 test "a bigger ESP clamps swap" {
     const e = h.Env.init();
     defer e.deinit();
     var m = sized(40, 1, 30);
-    m.setRow("esp", 4);
+    layout.setRow(&m, "esp", 4);
     try t.expectEqual(16, m.swap_g);
 }
 
@@ -93,10 +97,10 @@ test "alongside root uses the free space" {
     const e = h.Env.init();
     defer e.deinit();
     const m = alongsideModel(100, 16);
-    try t.expectEqual(98, m.availRoot());
-    try t.expectEqual(82, byMount(m.layoutSegs(), "/").?.size);
+    try t.expectEqual(98, layout.availRoot(&m));
+    try t.expectEqual(82, byMount(layout.layoutSegs(&m), "/").?.size);
     var new_boot = false;
-    for (m.layoutSegs()) |s| {
+    for (layout.layoutSegs(&m)) |s| {
         if (std.mem.eql(u8, s.status, "new") and (h.contains(s.flags, "esp") or h.contains(s.flags, "xbootldr"))) {
             new_boot = true;
             try t.expectEqual(boot, s.size);
@@ -110,39 +114,39 @@ test "alongside readiness" {
     const e = h.Env.init();
     defer e.deinit();
     const need = min_root + boot;
-    try t.expect(alongsideModel(need, 0).partReady());
-    try t.expect(!alongsideModel(need - 1, 0).partReady());
-    try t.expect(alongsideModel(200, 0).partReady());
+    try t.expect(layout.partReady(&alongsideModel(need, 0)));
+    try t.expect(!layout.partReady(&alongsideModel(need - 1, 0)));
+    try t.expect(layout.partReady(&alongsideModel(200, 0)));
 }
 
 test "alongside swap ceiling" {
     const e = h.Env.init();
     defer e.deinit();
-    try t.expectEqual(40 - boot - min_root, alongsideModel(40, 0).swapCeil());
+    try t.expectEqual(40 - boot - min_root, layout.swapCeil(&alongsideModel(40, 0)));
 }
 
 test "alongside swap clamp matches the backend" {
     const e = h.Env.init();
     defer e.deinit();
     var tight = alongsideModel(25, 16);
-    tight.clampSwapToLayout();
+    layout.clampSwapToLayout(&tight);
     try t.expectEqual(3, tight.swap_g);
-    try t.expect(min_root + tight.swap_g <= tight.availRoot());
-    try t.expect(tight.partReady());
+    try t.expect(min_root + tight.swap_g <= layout.availRoot(&tight));
+    try t.expect(layout.partReady(&tight));
     var roomy = alongsideModel(200, 16);
-    roomy.clampSwapToLayout();
+    layout.clampSwapToLayout(&roomy);
     try t.expectEqual(16, roomy.swap_g);
     for ([_]i64{ min_root + boot, min_root + boot + 1, 25, 40, 200 }) |free_g| {
         var m = alongsideModel(free_g, 16);
-        m.clampSwapToLayout();
-        try t.expect(min_root + m.swap_g <= m.availRoot());
+        layout.clampSwapToLayout(&m);
+        try t.expect(min_root + m.swap_g <= layout.availRoot(&m));
     }
 }
 
 test "the alongside pick reaches the env" {
     const e = h.Env.init();
     defer e.deinit();
-    const env = alongsideModel(100, 16).installEnv();
+    const env = install.installEnv(&alongsideModel(100, 16));
     try t.expect(h.envHas(env, "VOID_STRATEGY=alongside"));
     try t.expect(!h.envHas(env, "VOID_STRATEGY=whole"));
 }
@@ -152,37 +156,37 @@ test "an empty strategy does not default to whole" {
     defer e.deinit();
     const m: Model = .{};
     // Present but empty, so the backend fails closed.
-    try t.expectEqualStrings("", h.envValue(m.installEnv(), "VOID_STRATEGY").?);
+    try t.expectEqualStrings("", h.envValue(install.installEnv(&m), "VOID_STRATEGY").?);
 }
 
 test "the whole pick reaches the env" {
     const e = h.Env.init();
     defer e.deinit();
-    try t.expect(h.envHas(h.strategy("whole").installEnv(), "VOID_STRATEGY=whole"));
+    try t.expect(h.envHas(install.installEnv(&h.strategy("whole")), "VOID_STRATEGY=whole"));
 }
 
 test "partReady needs a committed strategy" {
     const e = h.Env.init();
     defer e.deinit();
     var m: Model = .{ .disk_g = 256 };
-    try t.expect(!m.partReady());
+    try t.expect(!layout.partReady(&m));
     m.picks.put("disk", "bogus");
-    try t.expect(!m.partReady());
+    try t.expect(!layout.partReady(&m));
     m.picks.put("disk", "whole");
-    try t.expect(m.partReady());
+    try t.expect(layout.partReady(&m));
 }
 
 test "a blocked layout says why" {
     const e = h.Env.init();
     defer e.deinit();
     var m = alongsideModel(5, 0);
-    try t.expect(m.partBlockReason().len > 0);
+    try t.expect(layout.partBlockReason(&m).len > 0);
     m.free_g = 200;
-    try t.expectEqualStrings("", m.partBlockReason());
+    try t.expectEqualStrings("", layout.partBlockReason(&m));
     m = h.strategy("whole");
     m.disk_g = 256;
-    try t.expectEqualStrings("", m.partBlockReason());
-    try t.expect(m.partReady());
+    try t.expectEqualStrings("", layout.partBlockReason(&m));
+    try t.expect(layout.partReady(&m));
 }
 
 test "disk strategies match the disk" {
@@ -192,7 +196,7 @@ test "disk strategies match the disk" {
     try t.expectEqual(2, blank.len);
     try t.expectEqualStrings("whole", blank[0].key);
     try t.expectEqualStrings("custom", blank[1].key);
-    const words = system.lower(app.join(&.{ blank[0].label, blank[0].hint }));
+    const words = strings.lower(app.join(&.{ blank[0].label, blank[0].hint }));
     try t.expect(!h.contains(words, "windows") and !h.contains(words, "erase"));
 
     const populated = model.diskStrategiesFor(.{ .parts = &.{.{ .dev = "/dev/vda1" }} });
@@ -214,11 +218,11 @@ fn wiping(stage: u8) Model {
 }
 
 fn hasWipe(m: Model) bool {
-    return h.envHas(m.installEnv(), "VOID_WIPE_CONFIRMED=1");
+    return h.envHas(install.installEnv(&m), "VOID_WIPE_CONFIRMED=1");
 }
 
 fn hasReclaim(m: Model) bool {
-    return h.envHas(m.installEnv(), "VOID_RECLAIM_LEFTOVERS=1");
+    return h.envHas(install.installEnv(&m), "VOID_RECLAIM_LEFTOVERS=1");
 }
 
 test "no wipe token before ERASE" {
@@ -279,8 +283,8 @@ test "a whole-disk retry keeps only the wipe token" {
 test "diskPopulated reflects the existing partitions" {
     const e = h.Env.init();
     defer e.deinit();
-    try t.expect(!(Model{}).diskPopulated());
-    try t.expect((Model{ .existing = one_part }).diskPopulated());
+    try t.expect(!layout.diskPopulated(&Model{}));
+    try t.expect(layout.diskPopulated(&Model{ .existing = one_part }));
 }
 
 test "the ERASE word is matched ignoring case only" {
@@ -289,7 +293,7 @@ test "the ERASE word is matched ignoring case only" {
 }
 
 fn hasEspRow(m: Model) bool {
-    for (m.layoutRows()) |r| if (r.kind == .size and std.mem.eql(u8, r.key, "esp")) return true;
+    for (layout.layoutRows(&m)) |r| if (r.kind == .size and std.mem.eql(u8, r.key, "esp")) return true;
     return false;
 }
 
@@ -310,15 +314,15 @@ test "both strategies share the swap floor" {
     w.disk_g = 40;
     w.esp_g = boot;
     const along = alongsideModel(40, 0);
-    try t.expectEqual(along.availRoot(), w.availRoot());
-    try t.expectEqual(along.swapCeil(), w.swapCeil());
-    try t.expectEqual(40 - boot - min_root, w.swapCeil());
+    try t.expectEqual(layout.availRoot(&along), layout.availRoot(&w));
+    try t.expectEqual(layout.swapCeil(&along), layout.swapCeil(&w));
+    try t.expectEqual(40 - boot - min_root, layout.swapCeil(&w));
 }
 
 test "without a bundled repository the env is online" {
     const e = h.Env.init();
     defer e.deinit();
-    try t.expect(h.envHas(h.strategy("whole").installEnv(), "VOID_ONLINE=1"));
+    try t.expect(h.envHas(install.installEnv(&h.strategy("whole")), "VOID_ONLINE=1"));
 }
 
 test "the wipe token only at stage 2" {
@@ -344,8 +348,8 @@ test "excluded disks" {
         .{ .dev = "/dev/mmcblk0rpmb", .size = "4M", .want = true },
         .{ .dev = "/dev/mmcblk0", .size = "64G", .want = false },
     };
-    for (cases) |c| try t.expectEqual(c.want, system.excludeDisk(c.dev, c.size, live));
-    try t.expect(!system.excludeDisk("/dev/sda", "32G", ""));
+    for (cases) |c| try t.expectEqual(c.want, disks.excludeDisk(c.dev, c.size, live));
+    try t.expect(!disks.excludeDisk("/dev/sda", "32G", ""));
 }
 
 test "the bottom disk of a layered medium" {
@@ -357,7 +361,7 @@ test "the bottom disk of a layered medium" {
     };
     const e = h.Env.init();
     defer e.deinit();
-    for (cases) |c| try t.expectEqualStrings(c[1], system.bottomDisk(c[0]));
+    for (cases) |c| try t.expectEqualStrings(c[1], disks.bottomDisk(c[0]));
 }
 
 test "editing input keeps spaces" {
@@ -381,10 +385,10 @@ test "alongside needs GPT" {
     m.disk_g = 256;
     m.free_g = 200;
     m.esp_g = 1;
-    try h.expectContains(m.partBlockReason(), "GPT");
-    try t.expect(!m.partReady());
+    try h.expectContains(layout.partBlockReason(&m), "GPT");
+    try t.expect(!layout.partReady(&m));
     m.gpt = true;
-    try t.expectEqualStrings("", m.partBlockReason());
+    try t.expectEqualStrings("", layout.partBlockReason(&m));
 }
 
 const leftover: []const Part = &.{.{ .dev = "previous Void", .size = 30, .reclaim = true }};
@@ -417,25 +421,25 @@ test "reclaimed space counts as free" {
     m.free_g = 4;
     m.reclaim = leftover;
     m.reclaim_g = 40;
-    try t.expectEqual(44, m.freeAlongside());
-    try t.expect(m.partReady());
-    try t.expectEqual(42, m.availRoot());
+    try t.expectEqual(44, layout.freeAlongside(&m));
+    try t.expect(layout.partReady(&m));
+    try t.expectEqual(42, layout.availRoot(&m));
     m.reclaim = &.{};
     m.reclaim_g = 0;
-    try t.expect(!m.partReady());
+    try t.expect(!layout.partReady(&m));
 }
 
 test "when the ERASE ack is needed" {
     const e = h.Env.init();
     defer e.deinit();
     var whole = h.strategy("whole");
-    try t.expect(!whole.needsEraseAck());
+    try t.expect(!layout.needsEraseAck(&whole));
     whole.existing = one_part;
-    try t.expect(whole.needsEraseAck());
+    try t.expect(layout.needsEraseAck(&whole));
     var along = h.strategy("alongside");
-    try t.expect(!along.needsEraseAck());
+    try t.expect(!layout.needsEraseAck(&along));
     along.reclaim = leftover;
-    try t.expect(along.needsEraseAck());
+    try t.expect(layout.needsEraseAck(&along));
 }
 
 test "split nmcli terse lines" {
@@ -449,7 +453,7 @@ test "split nmcli terse lines" {
         .{ .line = "Weird\\::10:WPA2", .want = .{ "Weird:", "10", "WPA2" } },
     };
     for (cases) |c| {
-        const got = system.splitNMTerse(c.line);
+        const got = net.splitNMTerse(c.line);
         try t.expectEqual(3, got.len);
         for (c.want, got) |w, g| try t.expectEqualStrings(w, g);
     }
@@ -462,14 +466,14 @@ test "BitLocker warning on review" {
     m.gpt = true;
     m.bitlocker = true;
     m.net_online = true;
-    try h.expectContains(m.reviewBody(72), "BitLocker");
-    try h.expectContains(m.reviewBody(72), "recovery key");
+    try h.expectContains(views.reviewBody(&m, 72), "BitLocker");
+    try h.expectContains(views.reviewBody(&m, 72), "recovery key");
     m.bitlocker = false;
-    try t.expect(!h.contains(m.reviewBody(72), "BitLocker"));
+    try t.expect(!h.contains(views.reviewBody(&m, 72), "BitLocker"));
     var whole = h.strategy("whole");
     whole.bitlocker = true;
     whole.net_online = true;
-    try t.expect(!h.contains(whole.reviewBody(72), "BitLocker"));
+    try t.expect(!h.contains(views.reviewBody(&whole, 72), "BitLocker"));
 }
 
 test "unescape lsblk values" {
@@ -479,14 +483,14 @@ test "unescape lsblk values" {
         .{ "Windows\\x20Data", "Windows Data" }, .{ "plain", "plain" },             .{ "", "" },
         .{ "tab\\x09end", "tab\tend" },          .{ "trailing\\x", "trailing\\x" }, .{ "void", "void" },
     };
-    for (cases) |c| try t.expectEqualStrings(c[1], system.unescapeLsblk(c[0]));
+    for (cases) |c| try t.expectEqualStrings(c[1], disks.unescapeLsblk(c[0]));
 }
 
 test "probe takes the largest region and the verdict" {
     const e = h.Env.init();
     defer e.deinit();
     e.stubBackend("sectorsize 512\nesp /dev/sda1\nregion 2048 1000000 400\nregion 4096 90000000 43900\nverdict ok");
-    const r = system.probeAlongside("/dev/sda");
+    const r = disks.probeAlongside("/dev/sda");
     try t.expectEqualStrings("ok", r.verdict);
     try t.expectEqual(4096, r.region_start);
     try t.expectEqual(90000000, r.region_end);
@@ -497,7 +501,7 @@ test "the block reason shows the probe's cause" {
     const e = h.Env.init();
     defer e.deinit();
     e.stubBackend("sectorsize 512\nverdict no-esp\nmessage no Windows ESP found on /dev/sda");
-    const r = system.probeAlongside("/dev/sda");
+    const r = disks.probeAlongside("/dev/sda");
     try t.expectEqualStrings("no-esp", r.verdict);
     try h.expectContains(r.message, "no Windows ESP found");
     var m = h.strategy("alongside");
@@ -506,7 +510,7 @@ test "the block reason shows the probe's cause" {
     m.free_g = 200;
     m.probe_verdict = r.verdict;
     m.probe_message = r.message;
-    try t.expectEqualStrings(r.message, m.partBlockReason());
+    try t.expectEqualStrings(r.message, layout.partBlockReason(&m));
 }
 
 test "sanitize backend lines" {
@@ -551,8 +555,8 @@ test "the review wipe gate enters the confirm stage" {
     try t.expectEqualStrings("", m.erase_input);
 }
 
-// While typing, every key extends the word; the Yes/No toggle and the
-// jump-to-step digits stay quiet.
+// While typing, every key extends the word; the Yes/No toggle and the row
+// cursor stay quiet.
 test "the review wipe gate accepts ERASE typing" {
     const e = h.Env.init();
     defer e.deinit();
@@ -595,7 +599,7 @@ test "enter with ERASE launches with the token" {
     m.erase_input = "erase";
     try t.expectEqual(update.Cmd.start_install, update.onKey(&m, "enter"));
     try t.expectEqual(model.State.install, m.state);
-    try t.expect(h.envHas(m.installEnv(), "VOID_WIPE_CONFIRMED=1"));
+    try t.expect(h.envHas(install.installEnv(&m), "VOID_WIPE_CONFIRMED=1"));
 }
 
 fn reviewReclaimModel() Model {
@@ -620,18 +624,61 @@ test "the review reclaim gate enters the confirm stage" {
     try t.expectEqual(1, m.wipe_stage);
 }
 
-// Enter on the default No once quit and threw the session away; now it does
-// nothing.
-test "enter on No in review does nothing" {
+// Enter on the default No once quit and threw the session away; now it edits the
+// row under the cursor, the first one to begin with, and never installs.
+test "enter on No in review edits the first row" {
     const e = h.Env.init();
     defer e.deinit();
     var m = reviewWipeModel();
     m.yes = false;
-    const before = m.idx;
     try t.expectEqual(update.Cmd.none, update.onKey(&m, "enter"));
     try t.expect(m.state != .install);
     try t.expectEqual(0, m.wipe_stage);
-    try t.expectEqual(before, m.idx);
+    try t.expectEqualStrings("keyboard", m.cur().key);
+}
+
+test "review's cursor edits every step, past the ninth too" {
+    const e = h.Env.init();
+    defer e.deinit();
+    for ([_][]const u8{ "whole", "custom" }) |strategy| {
+        var probe = h.strategy(strategy);
+        probe.picks.putSel("keyboard", .{ .main = "us", .extras = &.{"de"} });
+        probe.flow = model.steps();
+        const keys = views.reviewTargets(&probe);
+        // Every active step but Review itself has a row.
+        try t.expectEqual(views.activeTotal(&probe) - 1, @as(i64, @intCast(keys.len)));
+        for (keys, 0..) |key, n| {
+            var m = probe;
+            m.state = .wizard;
+            h.atStep(&m, "review");
+            m.yes = true;
+            for (0..n) |i| _ = update.onKey(&m, if (i % 2 == 0) "down" else "j");
+            if (n > 0) try t.expect(!m.yes); // moving returns to No
+            m.yes = false;
+            _ = update.onKey(&m, "enter");
+            try t.expectEqualStrings(key, m.cur().key);
+        }
+    }
+}
+
+test "review's cursor stops at both ends and survives an edit" {
+    const e = h.Env.init();
+    defer e.deinit();
+    var m = reviewWipeModel();
+    m.yes = false;
+    _ = update.onKey(&m, "k");
+    try t.expectEqualStrings("keyboard", views.reviewSelected(&m).?);
+    for (0..40) |_| _ = update.onKey(&m, "down");
+    try t.expectEqualStrings("partitions", views.reviewSelected(&m).?);
+    _ = update.onKey(&m, "up");
+    _ = update.onKey(&m, "enter");
+    try t.expectEqualStrings("encryption", m.cur().key);
+    h.atStep(&m, "review");
+    m.loadStep();
+    try t.expectEqualStrings("encryption", views.reviewSelected(&m).?);
+    // Digits no longer jump anywhere.
+    _ = update.onKey(&m, "1");
+    try t.expectEqualStrings("review", m.cur().key);
 }
 
 // The chosen SSID comes from the picker's own items, never a fresh rescan

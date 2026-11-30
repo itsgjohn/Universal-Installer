@@ -5,6 +5,7 @@ const accounts = @import("accounts.zig");
 const model = @import("model.zig");
 const password = @import("password.zig");
 const h = @import("testing.zig");
+const install = @import("install.zig");
 
 fn crypt(pw: []const u8, salt: []const u8) []const u8 {
     var out: password.Hash = undefined;
@@ -33,7 +34,7 @@ test "account env exports the primary, root and extra users" {
         .default_home_limit = 8192,
     };
 
-    const res = m.installEnvChecked();
+    const res = install.installEnvChecked(&m);
     try t.expectEqual(null, res.err);
     const want = [_]h.KV{
         .{ "VOID_USERNAME", "owner" },
@@ -64,7 +65,7 @@ test "account env locks root and omits optional values" {
     var m = h.withPicks(&.{.{ "username", "owner" }});
     m.pw_hash = crypt("password", "ownersalt");
     m.accounts.root_mode = accounts.root_locked;
-    const res = m.accountsEnv();
+    const res = accounts.accountsEnv(&m);
     try t.expectEqual(null, res.err);
     try t.expectEqualStrings(accounts.root_locked, h.envValue(res.env, "VOID_ROOT_MODE").?);
     for ([_][]const u8{ "VOID_FULLNAME", "VOID_ROOT_PASSWORD_HASH", "VOID_EXTRA_USERS_FILE", "VOID_HOME_LIMIT_BYTES" }) |key| {
@@ -114,17 +115,17 @@ test "the administrator step commits a hash" {
     m.loadStep();
     const type_ = struct {
         fn f(mm: *h.Model, s: []const u8) void {
-            for (0..s.len) |i| mm.adminAccountKey(s[i .. i + 1]);
+            for (0..s.len) |i| accounts.adminAccountKey(mm, s[i .. i + 1]);
         }
     }.f;
 
-    m.adminAccountKey("enter"); // default username
-    m.adminAccountKey("enter"); // optional full name
+    accounts.adminAccountKey(&m, "enter"); // default username
+    accounts.adminAccountKey(&m, "enter"); // optional full name
     type_(&m, pw);
-    m.adminAccountKey("enter");
+    accounts.adminAccountKey(&m, "enter");
     try t.expectEqual(3, m.accounts.admin_field);
     type_(&m, pw ++ "x");
-    m.adminAccountKey("enter");
+    accounts.adminAccountKey(&m, "enter");
     // A mismatch re-prompts with an error and no hash.
     try t.expectEqual(2, m.accounts.admin_field);
     try t.expectEqualStrings("", m.pw_hash);
@@ -132,16 +133,16 @@ test "the administrator step commits a hash" {
 
     const at = m.idx;
     type_(&m, pw);
-    m.adminAccountKey("enter");
+    accounts.adminAccountKey(&m, "enter");
     type_(&m, pw);
-    m.adminAccountKey("enter");
+    accounts.adminAccountKey(&m, "enter");
     try t.expectEqualStrings("", m.accounts.admin_err);
     try t.expectEqualStrings("you", m.picks.get("username"));
     try t.expectEqualStrings("set", m.picks.get("password"));
     try t.expect(m.idx > at);
     try t.expect(m.pw_hash.len > 0);
 
-    const hash = h.envValue(m.installEnv(), "VOID_PASSWORD_HASH").?;
+    const hash = h.envValue(install.installEnv(&m), "VOID_PASSWORD_HASH").?;
     try t.expectEqualStrings(m.pw_hash, hash);
     var parts = std.mem.splitScalar(u8, hash, '$');
     _ = parts.next();

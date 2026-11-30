@@ -4,7 +4,6 @@ const std = @import("std");
 const t = std.testing;
 const app = @import("app.zig");
 const ui = @import("ui.zig");
-const system = @import("system.zig");
 const snapshot = @import("snapshot.zig");
 const h = @import("testing.zig");
 

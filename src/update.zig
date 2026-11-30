@@ -7,12 +7,19 @@
 const std = @import("std");
 const app = @import("app.zig");
 const i18n = @import("i18n.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
+const net = @import("net.zig");
+const xkb = @import("xkb.zig");
 const banner = @import("banner.zig");
 const install = @import("install.zig");
 const model = @import("model.zig");
 const picker = @import("picker.zig");
 const ui = @import("ui.zig");
+const accounts = @import("accounts.zig");
+const custom = @import("custom.zig");
+const fonts = @import("fonts.zig");
+const layout = @import("layout.zig");
+const views = @import("views.zig");
 const Model = model.Model;
 
 const eql = std.mem.eql;
@@ -56,11 +63,11 @@ pub fn update(m: *Model, msg: Msg) Cmd {
         .resize => |r| {
             m.w = r.w;
             m.h = r.h;
-            if (m.cur().kind == .select or m.cur().kind == .fonts) m.pick.height = m.listRows();
+            if (m.cur().kind == .select or m.cur().kind == .fonts) m.pick.height = views.listRows(m);
         },
         .frame => frame(m),
         .cfdisk_done => |err| {
-            m.rescanCustom();
+            custom.rescanCustom(m);
             if (err) |e| m.custom.err = app.print("cfdisk failed: {s}", .{e});
             // The disk's summary and the wipe gate read the new table too.
             m.existing = m.custom.parts;
@@ -74,7 +81,7 @@ pub fn update(m: *Model, msg: Msg) Cmd {
         .install_done => |ok| {
             if (!ok) {
                 const last: i64 = install.stages.len - 1;
-                m.failInstall(i18n.t(install.step_labels[@intCast(ui.clamp(m.install_at, 0, last))]));
+                install.failInstall(m, i18n.t(install.step_labels[@intCast(ui.clamp(m.install_at, 0, last))]));
             } else {
                 m.install_at = install.stages.len;
                 m.progress = 1;
@@ -113,11 +120,11 @@ fn frame(m: *Model) void {
             m.enter_pos = s.pos;
             m.enter_vel = s.vel;
             if (m.cur().kind == .partition) {
-                const rows = m.layoutRows();
+                const rows = layout.layoutRows(m);
                 var target = m.s_anim;
                 const r = rows[@intCast(m.lsel)];
                 if (r.kind == .size) {
-                    const spec = m.rowSpec(r.key);
+                    const spec = layout.rowSpec(m, r.key);
                     if (spec.max > 0) target = @as(f64, @floatFromInt(spec.value)) / @as(f64, @floatFromInt(spec.max));
                 }
                 const a = m.s_spr.update(m.s_anim, m.s_vel, target);
@@ -231,7 +238,7 @@ pub fn onKey(m: *Model, k: []const u8) Cmd {
         (s.kind == .custom_part and m.custom.stage != .menu) or
         (s.kind == .confirm and eql(u8, s.key, "encryption") and m.enc_stage > 0) or
         (s.kind == .confirm and eql(u8, s.key, "review") and m.wipe_stage > 0) or
-        (s.kind == .net and m.net_stage == 1) or m.accountsTyping();
+        (s.kind == .net and m.net_stage == 1) or accounts.accountsTyping(m);
     if (!typing) {
         if (eql(u8, k, "?")) {
             m.help = true;
@@ -239,21 +246,16 @@ pub fn onKey(m: *Model, k: []const u8) Cmd {
         }
         if (eql(u8, k, "q")) return .quit;
         if (eql(u8, k, "esc")) {
-            // From the switch keys, esc returns to the layout list.
-            if (eql(u8, s.key, "keyboard") and m.kb_stage == 1) {
-                m.loadStep();
-            } else {
-                m.back();
-            }
+            m.back();
             return .none;
         }
     }
 
     switch (s.kind) {
-        .administrator => m.adminAccountKey(k),
-        .root_account => m.rootAccountKey(k),
-        .other_people => m.otherPeopleKey(k),
-        .custom_part => return switch (m.customKey(k)) {
+        .administrator => accounts.adminAccountKey(m, k),
+        .root_account => accounts.rootAccountKey(m, k),
+        .other_people => accounts.otherPeopleKey(m, k),
+        .custom_part => return switch (custom.customKey(m, k)) {
             .none => .none,
             .cfdisk => |disk| .{ .cfdisk = disk },
         },
@@ -262,32 +264,17 @@ pub fn onKey(m: *Model, k: []const u8) Cmd {
             // per-disk items into the picker only, and committing the step's
             // static list once stored "whole" for a displayed "alongside".
             const item = m.pick.items[sel];
-            if (eql(u8, s.key, "keyboard") and m.kb_stage == 1) {
-                m.picks.put(model.switch_key, item.key);
-                return finishKeyboard(m);
-            }
-            m.picks.put(s.key, item.key);
-            if (m.pick.multi) {
-                m.picks.put(model.extraKey(s.key), app.keep(std.mem.join(app.arena, " ", m.pick.ticked) catch app.oom()));
-            }
+            m.picks.putSel(s.key, if (m.pick.multi) |mu| mu.sel else .{ .main = item.key });
             if (eql(u8, s.key, "diskpick")) {
                 m.disk_dev = item.key;
-                m.disk_total = system.sysDiskSize(m.disk_dev);
-                m.disk_bytes = system.sysDiskBytes(m.disk_dev);
+                m.disk_total = disks.sysDiskSize(m.disk_dev);
+                m.disk_bytes = disks.sysDiskBytes(m.disk_dev);
             }
-            if (eql(u8, s.key, "keyboard")) {
-                // Several layouts need a key to switch between them.
-                if (m.xkbLayouts().len > 1) {
-                    m.openSwitchKeys();
-                    return .none;
-                }
-                m.picks.put(model.switch_key, "");
-                return finishKeyboard(m);
-            }
+            if (eql(u8, s.key, "keyboard")) return finishKeyboard(m);
             m.advance();
         },
         .net => netKey(m, k),
-        .fonts => m.fontsKey(k),
+        .fonts => fonts.fontsKey(m, k),
         .input => {
             if (eql(u8, k, "esc")) {
                 // Input steps count as typing, so the global esc is skipped.
@@ -310,8 +297,8 @@ pub fn onKey(m: *Model, k: []const u8) Cmd {
             }
         },
         .confirm => return confirmKey(m, s, k),
-        .partition => m.partKey(k),
-        .info => if (eql(u8, k, "enter") and !m.biosBlocked()) m.advance(),
+        .partition => layout.partKey(m, k),
+        .info => if (eql(u8, k, "enter") and !views.biosBlocked(m)) m.advance(),
     }
     return .none;
 }
@@ -320,8 +307,8 @@ pub fn onKey(m: *Model, k: []const u8) Cmd {
 /// relaunches cage under it; the extras ride along in the relaunch file.
 fn finishKeyboard(m: *Model) Cmd {
     const main = m.picks.get("keyboard");
-    if (system.keymapRelaunch(main, m.picks.get(model.extraKey("keyboard")), m.picks.get(model.switch_key))) return .quit;
-    system.applyKeymap(main);
+    if (xkb.keymapRelaunch(main, m.picks.extras("keyboard"), m.xkbOptions())) return .quit;
+    xkb.applyKeymap(main);
     m.advance();
     return .none;
 }
@@ -329,9 +316,9 @@ fn finishKeyboard(m: *Model) Cmd {
 fn netKey(m: *Model, k: []const u8) void {
     // An offline image is as ready as a connected one: netBody shows the "no
     // network needed, enter to continue" card for it.
-    if (m.net_online or system.hasOfflineRepo()) {
+    if (m.net_online or net.hasOfflineRepo()) {
         if (eql(u8, k, "enter")) {
-            m.picks.put("network", if (system.hasOfflineRepo()) "offline" else "online");
+            m.picks.put("network", if (net.hasOfflineRepo()) "offline" else "online");
             m.advance();
         }
     } else if (m.net_stage == 1) { // Wi-Fi passphrase entry
@@ -342,7 +329,7 @@ fn netKey(m: *Model, k: []const u8) void {
         } else if (eql(u8, k, "enter")) {
             // Require a real connection and a live probe; a wrong passphrase
             // must not march on to an install with no network.
-            if (system.wifiConnect(m.net_ssid, m.input) and system.netOnline()) {
+            if (net.wifiConnect(m.net_ssid, m.input) and net.netOnline()) {
                 m.net_online = true;
                 m.picks.put("network", "wifi");
                 m.input = "";
@@ -357,7 +344,7 @@ fn netKey(m: *Model, k: []const u8) void {
             m.editInput(k, &m.input);
         }
     } else if (eql(u8, k, "r") and !m.pick.searching) {
-        m.net_online = system.netOnline();
+        m.net_online = net.netOnline();
         if (!m.net_online) {
             m.pick = model.Picker.init(model.ssids(), true);
             m.pick.height = 5;
@@ -416,7 +403,7 @@ fn confirmKey(m: *Model, s: model.Step, k: []const u8) Cmd {
         } else if (eql(u8, k, "backspace")) {
             if (m.erase_input.len > 0) m.erase_input = m.erase_input[0 .. m.erase_input.len - 1];
         } else if (eql(u8, k, "enter")) {
-            if (std.ascii.eqlIgnoreCase(m.erase_input, "ERASE") and m.reviewBlockReason().len == 0) {
+            if (std.ascii.eqlIgnoreCase(m.erase_input, "ERASE") and layout.reviewBlockReason(m).len == 0) {
                 m.wipe_stage = 2;
                 return beginInstall(m);
             }
@@ -426,7 +413,10 @@ fn confirmKey(m: *Model, s: model.Step, k: []const u8) Cmd {
         return .none;
     }
 
-    if (isAny(k, &.{ "left", "right", "h", "l", "tab" })) {
+    const review = eql(u8, s.key, "review");
+    if (review and isAny(k, &.{ "up", "k", "down", "j" })) {
+        moveReview(m, if (isAny(k, &.{ "up", "k" })) -1 else 1);
+    } else if (isAny(k, &.{ "left", "right", "h", "l", "tab" })) {
         m.yes = !m.yes;
     } else if (eql(u8, k, "y")) {
         m.yes = true;
@@ -442,6 +432,9 @@ fn confirmKey(m: *Model, s: model.Step, k: []const u8) Cmd {
                 m.picks.put("encryption", "none");
                 m.advance();
             }
+        } else if (review and !m.yes) {
+            // No selected: Enter edits the row under the cursor.
+            if (views.reviewSelected(m)) |key| m.jumpTo(key);
         } else if (m.yes) {
             // Never start without a committed strategy (the backend would fail
             // closed on an empty one anyway).
@@ -449,19 +442,29 @@ fn confirmKey(m: *Model, s: model.Step, k: []const u8) Cmd {
             if (!eql(u8, strat, "whole") and !eql(u8, strat, "alongside") and !eql(u8, strat, "custom")) return .none;
             // Hard blocks (BIOS boot, no package source, invalid custom
             // selection): reviewBody shows the reason.
-            if (eql(u8, s.key, "review") and m.reviewBlockReason().len > 0) return .none;
+            if (eql(u8, s.key, "review") and layout.reviewBlockReason(m).len > 0) return .none;
             // A destructive step needs the typed "ERASE" first.
-            if (m.needsEraseAck()) {
+            if (layout.needsEraseAck(m)) {
                 m.wipe_stage = 1;
                 m.erase_input = "";
                 return .none;
             }
             return beginInstall(m);
         }
-        // Enter on the default No does nothing: it once quit and threw the whole
-        // session away. esc and q still leave.
-    } else if (eql(u8, s.key, "review") and k.len == 1 and k[0] >= '1' and k[0] <= '9') {
-        m.jumpToActive(k[0] - '1'); // edit a step from Review
     }
     return .none;
+}
+
+/// Moves Review's cursor and returns the buttons to No, so Enter edits the row
+/// moved to.
+fn moveReview(m: *Model, d: i64) void {
+    const keys = views.reviewTargets(m);
+    if (keys.len == 0) return;
+    const cur = views.reviewSelected(m).?;
+    var i: i64 = 0;
+    for (keys, 0..) |key, n| if (eql(u8, key, cur)) {
+        i = @intCast(n);
+    };
+    m.review_sel = keys[@intCast(ui.clamp(i + d, 0, @as(i64, @intCast(keys.len)) - 1))];
+    m.yes = false;
 }

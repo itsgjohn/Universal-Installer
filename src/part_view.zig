@@ -4,12 +4,13 @@ const std = @import("std");
 const app = @import("app.zig");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
+const net = @import("net.zig");
 const banner = @import("banner.zig");
 const views = @import("views.zig");
 const layout = @import("layout.zig");
 const Model = @import("model.zig").Model;
-const Part = system.Part;
+const Part = disks.Part;
 
 const eql = std.mem.eql;
 const product = ui.product_name;
@@ -56,28 +57,28 @@ pub fn partBody(m: *const Model, inner: i64) []const u8 {
     var size = ui.humanSize(m.disk_bytes);
     if (m.disk_bytes <= 0) size = ui.fmt("{d} GiB", .{uint(m.disk_g)});
     b.add(&.{ ui.fg(ui.c_sub, ui.fmt("{s} · {s} · UEFI · ", .{ m.disk_dev, size })), ui.fg(ui.c_text, "GRUB"), "\n" });
-    var segs = m.layoutSegs();
-    var sel = m.selSeg();
+    var segs = layout.layoutSegs(m);
+    var sel = layout.selSeg(m);
     var bar_label: []const u8 = "";
-    if (m.carveUI()) {
+    if (layout.carveUI(m)) {
         // The disk's real contents, turning into the preview live.
-        segs = m.mapSegs();
+        segs = layout.mapSegs(m);
         sel = -1;
         bar_label = i18n.t("on this disk now");
-        if (m.carving()) {
+        if (layout.carving(m)) {
             const rp = m.resize_parts[@intCast(m.carve_part)];
             const short = if (std.mem.startsWith(u8, rp.dev, "/dev/")) rp.dev[5..] else rp.dev;
             bar_label = i18n.tf("{s} ({s}) shrinks · the freed space becomes " ++ product, .{ short, rp.name() });
         }
     }
-    b.add(&.{ m.diskBar(segs, inner, sel), "\n" });
+    b.add(&.{ diskBar(m, segs, inner, sel), "\n" });
     if (bar_label.len > 0) b.add(&.{ ui.fg(ui.c_dim, bar_label), "\n" });
     b.add(&.{"\n"});
 
-    const reason = m.partBlockReason();
+    const reason = layout.partBlockReason(m);
     if (reason.len > 0) b.add(&.{ ui.bold(ui.c_red, ui.cat(&.{ "⚠ ", reason })), "\n", "\n" });
 
-    const rows = m.layoutRows();
+    const rows = layout.layoutRows(m);
     // One grid: label column, 5-column state mark, content. The label and tag
     // columns widen to the widest item.
     var label_w: i64 = 20;
@@ -103,21 +104,21 @@ pub fn partBody(m: *const Model, inner: i64) []const u8 {
                 b.add(&.{ prefix, sw, " ", label, " ", ui.fg(ui.c_text, info), " ", state, ui.fg(ui.c_dim, note), "\n" });
             },
             .size => {
-                const spec = m.rowSpec(r.key);
+                const spec = layout.rowSpec(m, r.key);
                 var frac: f64 = if (spec.max > 0) ratio(spec.value, spec.max) else 0;
                 if (on) frac = m.s_anim;
                 var val = ui.fmt("{d}G", .{uint(spec.value)});
                 if (eql(u8, r.key, "swap") and spec.value == 0) val = i18n.t("none");
                 b.add(&.{ prefix, "   ", label, " ", ui.spaces(5), " [", slider(frac, knob_w), "] ", ui.padTo(ui.bold(ui.c_text, val), 6), "  ", tagStyle(r.tag), "\n" });
             },
-            .region => b.add(&.{ prefix, "   ", label, " ", markCell(!m.carving()), " ", ui.fg(ui.c_dim, r.sub), "\n" }),
+            .region => b.add(&.{ prefix, "   ", label, " ", markCell(!layout.carving(m)), " ", ui.fg(ui.c_dim, r.sub), "\n" }),
             .carve => {
                 const rp = m.resize_parts[r.index];
-                const active = m.carving() and @as(i64, @intCast(r.index)) == m.carve_part;
+                const active = layout.carving(m) and @as(i64, @intCast(r.index)) == m.carve_part;
                 b.add(&.{ prefix, "   ", label, " ", markCell(active) });
                 if (active) {
-                    const floor = m.carveFloorMiB();
-                    const ceil = m.carveCeilMiB(rp);
+                    const floor = layout.carveFloorMiB(m);
+                    const ceil = layout.carveCeilMiB(m, rp);
                     const frac: f64 = if (ceil > floor) ratio(m.carve_take_mib - floor, ceil - floor) else 0;
                     b.add(&.{ " [", slider(frac, knob_w), "] ", ui.bold(ui.c_text, ui.humanSize(m.carve_take_mib << 20)) });
                 } else {
@@ -128,14 +129,14 @@ pub fn partBody(m: *const Model, inner: i64) []const u8 {
         }
     }
     // Partitions that cannot be resized show dimmed with the probe's reason.
-    if (m.carveUI()) {
+    if (layout.carveUI(m)) {
         for (m.resize_parts) |rp| {
-            if (m.carveablePart(rp)) continue;
+            if (layout.carveablePart(m, rp)) continue;
             const why = if (rp.reason.len == 0) i18n.t("cannot be shrunk") else rp.reason;
             b.add(&.{ "     ", ui.fg(ui.c_dim, ui.cat(&.{ ui.g.bad, " ", rp.name(), " — ", why })), "\n" });
         }
     }
-    const root_usable = @max(m.availRoot() - m.swap_g, 0);
+    const root_usable = @max(layout.availRoot(m) - m.swap_g, 0);
     var note = ui.fg(ui.c_sub, i18n.tf("root {d}G", .{uint(root_usable)}));
     if (m.swap_g > 0) note = ui.cat(&.{ note, ui.fg(ui.c_dim, i18n.tf("  ·  swap {d}G", .{uint(m.swap_g)})) });
     note = ui.cat(&.{ note, ui.fg(ui.c_dim, i18n.t("  ·  deploy/<id>, @var and @home")) });
@@ -150,7 +151,7 @@ pub fn netBody(m: *const Model, inner: i64) []const u8 {
         }
     }.f;
     const back = ui.fg(ui.c_dim, i18n.t("enter to continue · esc back"));
-    if (system.hasOfflineRepo()) {
+    if (net.hasOfflineRepo()) {
         return ui.joinSep(&.{
             ui.cat(&.{ status(ui.c_green, ui.g.ok_text, i18n.t("Offline")), ui.fg(ui.c_sub, i18n.t("   bundled image")) }),
             "",
@@ -162,7 +163,7 @@ pub fn netBody(m: *const Model, inner: i64) []const u8 {
     }
     if (m.net_online) {
         return ui.joinSep(&.{
-            ui.cat(&.{ status(ui.c_green, ui.g.ok_text, i18n.t("Connected")), ui.fg(ui.c_sub, ui.cat(&.{ "   ", system.netInterface() })) }),
+            ui.cat(&.{ status(ui.c_green, ui.g.ok_text, i18n.t("Connected")), ui.fg(ui.c_sub, ui.cat(&.{ "   ", net.netInterface() })) }),
             "",
             ui.fg(ui.c_sub, i18n.t("An internet connection is required to download and build")),
             ui.fg(ui.c_sub, i18n.t("the system. You're good to go.")),

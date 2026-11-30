@@ -4,11 +4,14 @@ const std = @import("std");
 const app = @import("app.zig");
 const ui = @import("ui.zig");
 const i18n = @import("i18n.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
+const net = @import("net.zig");
 const model = @import("model.zig");
+const custom = @import("custom.zig");
+const views = @import("views.zig");
 const Model = model.Model;
-const Part = system.Part;
-const ResizePart = system.ResizePart;
+const Part = disks.Part;
+const ResizePart = disks.ResizePart;
 
 const eql = std.mem.eql;
 const min_root = model.min_root_gib;
@@ -54,7 +57,7 @@ pub fn diskPopulated(m: *const Model) bool {
 /// Usable free space (GiB) for an alongside install: the take when resizing,
 /// otherwise the free region plus the leftovers the backend frees first.
 pub fn freeAlongside(m: *const Model) i64 {
-    if (m.carving()) return m.carveTakeG();
+    if (carving(m)) return carveTakeG(m);
     return m.free_g + m.reclaim_g;
 }
 
@@ -71,12 +74,12 @@ pub fn carveCeilMiB(_: *const Model, p: ResizePart) i64 {
 /// The pre-selected take: half the headroom, capped at 64 GiB, never below the
 /// floor.
 pub fn carveDefaultMiB(m: *const Model, p: ResizePart) i64 {
-    const half = @min(@divTrunc(m.carveCeilMiB(p), 2), 64 * 1024);
-    return ui.clamp(half, m.carveFloorMiB(), m.carveCeilMiB(p));
+    const half = @min(@divTrunc(carveCeilMiB(m, p), 2), 64 * 1024);
+    return ui.clamp(half, carveFloorMiB(m), carveCeilMiB(m, p));
 }
 
 pub fn carveablePart(m: *const Model, p: ResizePart) bool {
-    return p.shrinkable and m.carveCeilMiB(p) >= m.carveFloorMiB();
+    return p.shrinkable and carveCeilMiB(m, p) >= carveFloorMiB(m);
 }
 
 /// Whether the layout page shows the resize picker.
@@ -86,7 +89,7 @@ pub fn carveUI(m: *const Model) bool {
 
 /// Whether a partition is selected to be shrunk.
 pub fn carving(m: *const Model) bool {
-    return m.carveUI() and m.carve_part >= 0 and m.carve_part < @as(i64, @intCast(m.resize_parts.len));
+    return carveUI(m) and m.carve_part >= 0 and m.carve_part < @as(i64, @intCast(m.resize_parts.len));
 }
 
 pub fn carveTakeG(m: *const Model) i64 {
@@ -94,7 +97,7 @@ pub fn carveTakeG(m: *const Model) i64 {
 }
 
 pub fn hasCarveable(m: *const Model) bool {
-    for (m.resize_parts) |p| if (m.carveablePart(p)) return true;
+    for (m.resize_parts) |p| if (carveablePart(m, p)) return true;
     return false;
 }
 
@@ -102,11 +105,11 @@ pub fn hasCarveable(m: *const Model) bool {
 pub fn selectDefaultCarve(m: *Model) void {
     var best: ?usize = null;
     for (m.resize_parts, 0..) |p, i| {
-        if (m.carveablePart(p) and (best == null or p.size_mib > m.resize_parts[best.?].size_mib)) best = i;
+        if (carveablePart(m, p) and (best == null or p.size_mib > m.resize_parts[best.?].size_mib)) best = i;
     }
     if (best) |i| {
         m.carve_part = @intCast(i);
-        m.carve_take_mib = m.carveDefaultMiB(m.resize_parts[i]);
+        m.carve_take_mib = carveDefaultMiB(m, m.resize_parts[i]);
     }
 }
 
@@ -117,16 +120,16 @@ pub fn carveScrub(m: *Model, i: i64, delta_mib: i64) void {
     const p = m.resize_parts[@intCast(i)];
     if (m.carve_part != i) {
         m.carve_part = i;
-        m.carve_take_mib = m.carveDefaultMiB(p);
+        m.carve_take_mib = carveDefaultMiB(m, p);
     }
-    m.carve_take_mib = ui.clamp(m.carve_take_mib + delta_mib, m.carveFloorMiB(), m.carveCeilMiB(p));
-    m.clampSwapToLayout(); // the root pool moved
+    m.carve_take_mib = ui.clamp(m.carve_take_mib + delta_mib, carveFloorMiB(m), carveCeilMiB(m, p));
+    clampSwapToLayout(m); // the root pool moved
 }
 
 /// Whether Review must demand the typed "ERASE": a whole-disk wipe of a
 /// populated disk, an alongside install that frees leftovers, or a custom one.
 pub fn needsEraseAck(m: *const Model) bool {
-    if (eql(u8, strategy(m), "whole")) return m.diskPopulated();
+    if (eql(u8, strategy(m), "whole")) return diskPopulated(m);
     if (alongside(m)) return m.reclaim.len > 0;
     return eql(u8, strategy(m), "custom");
 }
@@ -143,19 +146,19 @@ pub fn espMode(m: *const Model) []const u8 {
 /// The new root's size before the swapfile, which is carved from it.
 pub fn availRoot(m: *const Model) i64 {
     const a = if (alongside(m))
-        m.freeAlongside() - boot_gib
+        freeAlongside(m) - boot_gib
     else
-        m.disk_g - m.keptG() - m.esp_g;
+        m.disk_g - keptG(m) - m.esp_g;
     return @max(a, 0);
 }
 
 /// The swapfile cap: at most 64 GiB, always leaving the root floor.
 pub fn swapCeil(m: *const Model) i64 {
-    return ui.clamp(m.availRoot() - min_root, 0, 64);
+    return ui.clamp(availRoot(m) - min_root, 0, 64);
 }
 
 pub fn clampSwapToLayout(m: *Model) void {
-    m.swap_g = ui.clamp(m.swap_g, 0, m.swapCeil());
+    m.swap_g = ui.clamp(m.swap_g, 0, swapCeil(m));
 }
 
 pub fn layoutRows(m: *const Model) []const Row {
@@ -165,7 +168,7 @@ pub fn layoutRows(m: *const Model) []const Row {
             list.append(ui.fa, r) catch app.oom();
         }
     }.f;
-    if (m.carveUI()) {
+    if (carveUI(m)) {
         // A radio group: use the free gap, or shrink a partition. Partitions
         // that cannot be shrunk show as dimmed reasons in the body.
         if (m.free_g >= min_root + boot_gib) {
@@ -173,10 +176,10 @@ pub fn layoutRows(m: *const Model) []const Row {
         }
         var n: usize = 0;
         for (m.resize_parts) |p| {
-            if (m.carveablePart(p)) n += 1;
+            if (carveablePart(m, p)) n += 1;
         }
         for (m.resize_parts, 0..) |p, i| {
-            if (!m.carveablePart(p)) continue;
+            if (!carveablePart(m, p)) continue;
             var label = i18n.t("Space for " ++ ui.product_name);
             if (n > 1) {
                 const short = if (std.mem.startsWith(u8, p.dev, "/dev/")) p.dev[5..] else p.dev;
@@ -206,23 +209,23 @@ pub const Spec = struct { value: i64, min: i64, max: i64, step: i64, big: i64 };
 
 pub fn rowSpec(m: *const Model, key: []const u8) Spec {
     if (eql(u8, key, "esp")) return .{ .value = m.esp_g, .min = 1, .max = 4, .step = 1, .big = 1 };
-    if (eql(u8, key, "swap")) return .{ .value = m.swap_g, .min = 0, .max = m.swapCeil(), .step = 2, .big = 8 };
+    if (eql(u8, key, "swap")) return .{ .value = m.swap_g, .min = 0, .max = swapCeil(m), .step = 2, .big = 8 };
     return .{ .value = 0, .min = 0, .max = 1, .step = 1, .big = 1 };
 }
 
 pub fn setRow(m: *Model, key: []const u8, value: i64) void {
-    const spec = m.rowSpec(key);
+    const spec = rowSpec(m, key);
     const v = ui.clamp(value, spec.min, spec.max);
     if (eql(u8, key, "esp")) {
         m.esp_g = v;
-        m.clampSwapToLayout(); // the ESP eats space
+        clampSwapToLayout(m); // the ESP eats space
     } else if (eql(u8, key, "swap")) {
         m.swap_g = v;
     }
 }
 
 pub fn partKey(m: *Model, k: []const u8) void {
-    const rows = m.layoutRows();
+    const rows = layoutRows(m);
     const r = rows[@intCast(m.lsel)];
     const last: i64 = @intCast(rows.len - 1);
     const is = struct {
@@ -245,26 +248,26 @@ pub fn partKey(m: *Model, k: []const u8) void {
         delta = 2;
     } else if (is(k, "enter", "space")) {
         if (r.kind == .carve) {
-            m.carveScrub(@intCast(r.index), 0);
+            carveScrub(m, @intCast(r.index), 0);
         } else if (r.kind == .region) {
             m.carve_part = -1; // fall back to the free gap
-            m.clampSwapToLayout();
+            clampSwapToLayout(m);
         }
     } else if (eql(u8, k, "a")) {
         m.resetLayoutChoices();
     } else if (eql(u8, k, "tab")) {
-        if (!m.partReady()) return;
-        m.picks.put("partitions", m.layoutSummary());
+        if (!partReady(m)) return;
+        m.picks.put("partitions", layoutSummary(m));
         m.advance();
     }
     if (delta == 0) return;
     const sign = std.math.sign(delta);
     const big = delta != sign;
     if (r.kind == .size) {
-        const spec = m.rowSpec(r.key);
-        m.setRow(r.key, spec.value + sign * (if (big) spec.big else spec.step));
+        const spec = rowSpec(m, r.key);
+        setRow(m, r.key, spec.value + sign * (if (big) spec.big else spec.step));
     } else if (r.kind == .carve) {
-        m.carveScrub(@intCast(r.index), sign * @as(i64, if (big) carve_big_step_mib else carve_step_mib));
+        carveScrub(m, @intCast(r.index), sign * @as(i64, if (big) carve_big_step_mib else carve_step_mib));
     }
 }
 
@@ -279,11 +282,11 @@ pub fn partBlockReason(m: *const Model) []const u8 {
     if (!m.gpt) return i18n.t("alongside needs a GPT disk; press esc and choose 'Erase whole disk'.");
     // The probe knows the exact blocker; show it verbatim.
     if (eql(u8, m.probe_verdict, "no-esp") or eql(u8, m.probe_verdict, "error")) return m.probe_message;
-    const free = m.freeAlongside();
+    const free = freeAlongside(m);
     const need = min_root + boot_gib;
     if (free >= need) return "";
-    if (m.carveUI()) {
-        if (m.hasCarveable()) {
+    if (carveUI(m)) {
+        if (hasCarveable(m)) {
             return i18n.t("Not enough free space; select a partition below and use ←/→ to set how much space the install gets.");
         }
         return i18n.t("No free space, and no partition here can be shrunk safely (see reasons below). Press esc to pick another disk or 'Erase whole disk'.");
@@ -292,18 +295,18 @@ pub fn partBlockReason(m: *const Model) []const u8 {
 }
 
 pub fn partReady(m: *const Model) bool {
-    return m.partBlockReason().len == 0;
+    return partBlockReason(m).len == 0;
 }
 
 /// Why the install cannot start from Review. Connectivity blocks only without an
 /// offline package set.
 pub fn reviewBlockReason(m: *const Model) []const u8 {
-    if (m.biosBlocked()) return i18n.t("Booted in BIOS / legacy mode; the install is UEFI-only.");
+    if (views.biosBlocked(m)) return i18n.t("Booted in BIOS / legacy mode; the install is UEFI-only.");
     if (eql(u8, strategy(m), "custom")) {
-        const r = m.customBlockReason();
+        const r = custom.customBlockReason(m);
         if (r.len > 0) return r;
     }
-    if (!m.net_online and !system.hasOfflineRepo()) {
+    if (!m.net_online and !net.hasOfflineRepo()) {
         return i18n.t("No internet connection, and this image has no offline package set. Go back to the Network step to connect.");
     }
     return "";
@@ -337,21 +340,21 @@ pub fn layoutSegs(m: *const Model) []const Part {
     var boot: Part = .{ .dev = "ESP", .size = m.esp_g, .fs = "vfat", .mount = "/boot/efi", .flags = "esp", .status = "new" };
     if (alongside(m)) {
         boot.size = boot_gib;
-        if (eql(u8, m.espMode(), "dedicated")) {
+        if (eql(u8, espMode(m), "dedicated")) {
             boot.dev = ui.product_name ++ " ESP";
         } else {
             boot.dev = "boot";
             boot.flags = "xbootldr";
         }
     }
-    segs.add(&.{ boot, rootPart(@max(m.availRoot() - m.swap_g, 0)) });
+    segs.add(&.{ boot, rootPart(@max(availRoot(m) - m.swap_g, 0)) });
     if (m.swap_g > 0) segs.add(&.{swapPart(m.swap_g)});
     return segs.list.items;
 }
 
 /// What the install drops into a gap of gap_g GiB.
 pub fn newSegs(m: *const Model, gap_g: i64) []const Part {
-    const flags = if (eql(u8, m.espMode(), "dedicated")) "esp" else "xbootldr";
+    const flags = if (eql(u8, espMode(m), "dedicated")) "esp" else "xbootldr";
     var segs: Parts = .{};
     segs.add(&.{
         .{ .dev = "boot", .size = boot_gib, .fs = "vfat", .mount = "/boot/efi", .flags = flags, .status = "new" },
@@ -369,9 +372,9 @@ pub fn existingSegs(m: *const Model) []const Part {
         const fat = eql(u8, p.fs, "vfat") or eql(u8, p.fs, "fat32");
         segs.add(&.{.{
             .dev = p.name(),
-            .size = system.gibRound(p.size_mib),
+            .size = disks.gibRound(p.size_mib),
             .fs = p.fs,
-            .used = system.gibRound(p.used_mib),
+            .used = disks.gibRound(p.used_mib),
             .flags = if (fat) "esp" else "-",
             .status = "keep",
         }});
@@ -384,16 +387,16 @@ pub fn existingSegs(m: *const Model) []const Part {
 /// The content bar on a resize disk: the existing layout, turning into the
 /// preview as the take changes.
 pub fn mapSegs(m: *const Model) []const Part {
-    const base = m.existingSegs();
-    if (!m.carving()) return base;
-    const take = m.carveTakeG();
+    const base = existingSegs(m);
+    if (!carving(m)) return base;
+    const take = carveTakeG(m);
     var out: Parts = .{};
     for (base, 0..) |s, i| {
         if (@as(i64, @intCast(i)) == m.carve_part) {
             var shrunk = s;
             shrunk.size = @max(s.size - take, 0);
             out.add(&.{shrunk});
-            out.add(m.newSegs(take));
+            out.add(newSegs(m, take));
         } else {
             out.add(&.{s});
         }
@@ -403,10 +406,10 @@ pub fn mapSegs(m: *const Model) []const Part {
 
 /// The disk-bar segment of the selected row, for the marker.
 pub fn selSeg(m: *const Model) i64 {
-    const rows = m.layoutRows();
+    const rows = layoutRows(m);
     if (m.lsel >= @as(i64, @intCast(rows.len))) return -1;
     const r = rows[@intCast(m.lsel)];
-    const segs = m.layoutSegs();
+    const segs = layoutSegs(m);
     if (r.kind == .keep) return @intCast(r.index); // kept come first
     for (segs, 0..) |s, i| {
         const esp = eql(u8, r.key, "esp") and std.mem.indexOf(u8, s.flags, "esp") != null and eql(u8, s.status, "new");

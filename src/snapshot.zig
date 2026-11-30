@@ -3,12 +3,15 @@
 const std = @import("std");
 const app = @import("app.zig");
 const ui = @import("ui.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
 const custom = @import("custom.zig");
 const accounts = @import("accounts.zig");
 const model = @import("model.zig");
+const fonts = @import("fonts.zig");
+const layout = @import("layout.zig");
+const views = @import("views.zig");
 const Model = model.Model;
-const Part = system.Part;
+const Part = disks.Part;
 
 const disk = "/dev/nvme0n1";
 const width = 112;
@@ -17,13 +20,13 @@ const width = 112;
 /// the new system.
 pub fn snapshotParts() []const Part {
     const linux = "0fc63daf-8483-4772-8e79-3d69d8477de4";
-    return system.parseDiskParts("NAME=\"/dev/nvme0n1p1\" TYPE=\"part\" SIZE=\"536870912\" FSTYPE=\"vfat\" PARTTYPE=\"" ++ system.esp_type_guid ++ "\" PARTLABEL=\"\"\n" ++
+    return disks.parseDiskParts("NAME=\"/dev/nvme0n1p1\" TYPE=\"part\" SIZE=\"536870912\" FSTYPE=\"vfat\" PARTTYPE=\"" ++ disks.esp_type_guid ++ "\" PARTLABEL=\"\"\n" ++
         "NAME=\"/dev/nvme0n1p2\" TYPE=\"part\" SIZE=\"107374182400\" FSTYPE=\"ext4\" PARTTYPE=\"" ++ linux ++ "\" PARTLABEL=\"linux\"\n" ++
         "NAME=\"/dev/nvme0n1p3\" TYPE=\"part\" SIZE=\"214748364800\" FSTYPE=\"\" PARTTYPE=\"" ++ linux ++ "\" PARTLABEL=\"\"").parts;
 }
 
 /// A model on a fixed machine, so frames do not depend on this one.
-fn mk(strategy: []const u8) Model {
+pub fn mk(strategy: []const u8) Model {
     var m = Model.init();
     m.w = width;
     m.h = 42;
@@ -66,10 +69,10 @@ fn load(m: *Model, key: []const u8) void {
 
 fn show(out: *std.Io.Writer, title: []const u8, m: *const Model) !void {
     const frame = switch (m.state) {
-        .welcome => m.welcomeFrame(),
-        .intro => m.viewIntro(),
-        .done, .failed, .install => m.frameWithFooter(m.viewCentered(), ""),
-        else => m.frameWizard(),
+        .welcome => views.welcomeFrame(m),
+        .intro => views.viewIntro(m),
+        .done, .failed, .install => views.frameWithFooter(m, views.viewCentered(m), ""),
+        else => views.frameWizard(m),
     };
     try out.print("### {s} ###\n{s}\n{s}\n", .{ title, frame, ui.rep("─", width) });
 }
@@ -106,7 +109,7 @@ fn carveModel() Model {
         .{ .dev = "EFI System", .size = 1, .fs = "fat32", .flags = "esp", .status = "keep" },
         .{ .dev = "linux", .size = 931, .fs = "btrfs", .status = "keep" },
     }) catch app.oom();
-    c.resize_parts = app.arena.dupe(system.ResizePart, &.{
+    c.resize_parts = app.arena.dupe(disks.ResizePart, &.{
         .{ .dev = disk ++ "p1", .index = 1, .fs = "vfat", .label = "BOOT", .size_mib = 1024, .used_mib = 60, .min_mib = -1, .reason = "boot partition (ESP): kept as is" },
         .{ .dev = disk ++ "p2", .index = 2, .fs = "btrfs", .label = "linux", .size_mib = 952832, .used_mib = 2048, .min_mib = 2048, .shrinkable = true },
     }) catch app.oom();
@@ -114,7 +117,7 @@ fn carveModel() Model {
     c.swap_g = 16;
     c.carve_part = 1;
     c.carve_take_mib = 120 * 1024;
-    c.clampSwapToLayout();
+    layout.clampSwapToLayout(&c);
     return c;
 }
 
@@ -135,17 +138,15 @@ pub fn run(out: *std.Io.Writer) !void {
 
     // Multi-select: a main pick plus ticked extras, floated to the top.
     m = mk("whole");
-    m.picks.put("keyboard", "de");
-    m.picks.put(model.extraKey("keyboard"), "us fr");
+    m.picks.putSel("keyboard", .{ .main = "de", .extras = &.{ "us", "fr" } });
     load(&m, "keyboard");
     m.pick.cursor = 3;
     try show(out, "keyboard: extra layouts ticked", &m);
-    m.openSwitchKeys();
+    load(&m, model.switch_key);
     try show(out, "keyboard: switch key", &m);
 
     m = mk("whole");
-    m.picks.put("locale", "de_DE.UTF-8");
-    m.picks.put(model.extraKey("locale"), "en_US.UTF-8 fr_FR.UTF-8");
+    m.picks.putSel("locale", .{ .main = "de_DE.UTF-8", .extras = &.{ "en_US.UTF-8", "fr_FR.UTF-8" } });
     load(&m, "locale");
     // This machine lists no locales; use a fixed few.
     m.pick = model.Picker.init(&.{
@@ -153,7 +154,7 @@ pub fn run(out: *std.Io.Writer) !void {
         .{ .key = "de_DE.UTF-8", .label = "de_DE.UTF-8" }, .{ .key = "es_ES.UTF-8", .label = "es_ES.UTF-8" },
         .{ .key = "fr_FR.UTF-8", .label = "fr_FR.UTF-8" }, .{ .key = "it_IT.UTF-8", .label = "it_IT.UTF-8" },
     }, false);
-    m.pick.height = m.listRows();
+    m.pick.height = views.listRows(&m);
     m.setMulti();
     try show(out, "locale: extra languages ticked", &m);
 
@@ -163,12 +164,12 @@ pub fn run(out: *std.Io.Writer) !void {
     load(&m, "fonts");
     try show(out, "fonts", &m);
     m = mk("whole");
-    m.picks.put(model.extraKey("locale"), "ja_JP.UTF-8");
+    m.picks.putSel("locale", .{ .main = m.picks.get("locale"), .extras = &.{"ja_JP.UTF-8"} });
     load(&m, "fonts");
     m.pick.moveTo("Fira Code");
-    m.fontsKey("m");
+    fonts.fontsKey(&m, "m");
     m.pick.moveTo("Noto Sans CJK JP");
-    m.fontsKey("r");
+    fonts.fontsKey(&m, "r");
     try show(out, "fonts: Japanese kept, mono default changed", &m);
 
     m = mk("whole");
@@ -200,10 +201,10 @@ pub fn run(out: *std.Io.Writer) !void {
     }, true);
     try show(out, "target disk", &m);
 
-    const populated: system.DiskLayout = .{ .parts = snapshotParts(), .gpt = true, .probe_verdict = "ok" };
+    const populated: disks.DiskLayout = .{ .parts = snapshotParts(), .gpt = true, .probe_verdict = "ok" };
     var broken = populated;
     broken.probe_verdict = "error";
-    const strategies = [_]struct { title: []const u8, dl: system.DiskLayout }{
+    const strategies = [_]struct { title: []const u8, dl: disks.DiskLayout }{
         .{ .title = "where to install: three options", .dl = populated },
         .{ .title = "where to install: alongside unavailable", .dl = broken },
         .{ .title = "where to install: blank disk", .dl = .{ .gpt = true } },
@@ -214,7 +215,7 @@ pub fn run(out: *std.Io.Writer) !void {
         const choices = model.diskStrategyChoices(s.dl);
         m.pick = model.Picker.init(choices.items, true);
         m.pick.disabled = choices.disabled;
-        m.pick.height = m.listRows();
+        m.pick.height = views.listRows(&m);
         try show(out, s.title, &m);
     }
 
@@ -230,10 +231,10 @@ pub fn run(out: *std.Io.Writer) !void {
     m = customModel();
     try show(out, "custom partition: nothing chosen", &m);
     m = customModel();
-    m.openCustomPicker(.pick_efi);
+    custom.openCustomPicker(&m, .pick_efi);
     try show(out, "custom partition: EFI picker", &m);
     m = customModel();
-    m.openCustomPicker(.pick_root);
+    custom.openCustomPicker(&m, .pick_root);
     try show(out, "custom partition: root picker", &m);
     m = customModel();
     m.custom.efi = disk ++ "p2";
@@ -268,11 +269,9 @@ pub fn run(out: *std.Io.Writer) !void {
     m.disk_g = m.disk_total;
     m.esp_g = 1;
     m.swap_g = 16;
-    m.picks.put("keyboard", "de");
-    m.picks.put(model.extraKey("keyboard"), "us");
+    m.picks.putSel("keyboard", .{ .main = "de", .extras = &.{"us"} });
     m.picks.put(model.switch_key, "grp:alt_shift_toggle");
-    m.picks.put("locale", "de_DE.UTF-8");
-    m.picks.put(model.extraKey("locale"), "en_US.UTF-8 ja_JP.UTF-8");
+    m.picks.putSel("locale", .{ .main = "de_DE.UTF-8", .extras = &.{ "en_US.UTF-8", "ja_JP.UTF-8" } });
     try show(out, "review: extra layouts, languages and fonts", &m);
 
     m = carveModel();
@@ -316,7 +315,7 @@ pub fn run(out: *std.Io.Writer) !void {
     m.state = .install;
     m.install_at = 4;
     m.progress = 0.45;
-    for (0..5) |i| m.install_log.appendSlice(app.arena, m.stepLog(i)) catch app.oom();
+    for (0..5) |i| m.install_log.appendSlice(app.arena, views.stepLog(&m, i)) catch app.oom();
     try show(out, "install", &m);
 
     m = mk("whole");

@@ -3,12 +3,14 @@
 const std = @import("std");
 const t = std.testing;
 const app = @import("app.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
 const layout = @import("layout.zig");
 const model = @import("model.zig");
 const partition_test = @import("partition_test.zig");
 const resize_test = @import("resize_test.zig");
 const h = @import("testing.zig");
+const install = @import("install.zig");
+const views = @import("views.zig");
 const Model = h.Model;
 const Part = h.Part;
 
@@ -28,7 +30,7 @@ test "the alongside probe parses the new lines" {
         \\leftover /dev/loop0p4 voidboot 1024
         \\verdict ok
     );
-    const r = system.probeAlongside("/dev/loop0");
+    const r = disks.probeAlongside("/dev/loop0");
     try t.expectEqualStrings("void", r.esp_kind);
     try t.expectEqualStrings("/EFI/BOOT/BOOTX64.EFI", r.existing_boot);
     try t.expectEqual(2, r.leftovers.len);
@@ -48,9 +50,9 @@ test "alongside ESP mode falls back to dedicated" {
     defer e.deinit();
     var m = partition_test.alongsideModel(100, 16);
     m.esp_free_kib = 6144;
-    try t.expect(h.envHas(m.installEnv(), "VOID_ESP_MODE=dedicated"));
+    try t.expect(h.envHas(install.installEnv(&m), "VOID_ESP_MODE=dedicated"));
     m.esp_free_kib = 8192;
-    try t.expect(h.envHas(m.installEnv(), "VOID_ESP_MODE=shared"));
+    try t.expect(h.envHas(install.installEnv(&m), "VOID_ESP_MODE=shared"));
 }
 
 // An older backend that never emits the new lines leaves those fields empty and
@@ -59,7 +61,7 @@ test "the alongside probe tolerates an old backend" {
     const e = h.Env.init();
     defer e.deinit();
     e.stubBackend("sectorsize 512\nesp /dev/loop0p1\nregion 2048 90000000 43900\nverdict ok");
-    const r = system.probeAlongside("/dev/loop0");
+    const r = disks.probeAlongside("/dev/loop0");
     try t.expectEqualStrings("", r.esp_kind);
     try t.expectEqualStrings("", r.existing_boot);
     try t.expectEqual(0, r.leftovers.len);
@@ -74,7 +76,7 @@ test "disk strategies gating" {
     defer e.deinit();
     const parts: []const Part = &.{ .{ .dev = "EFI System", .size = 1 }, .{ .dev = "void", .size = 931 } };
 
-    const dl: system.DiskLayout = .{ .parts = parts, .gpt = true, .esp_kind = "void", .probe_verdict = "ok" };
+    const dl: disks.DiskLayout = .{ .parts = parts, .gpt = true, .esp_kind = "void", .probe_verdict = "ok" };
     const items = model.diskStrategiesFor(dl);
     try t.expectEqualStrings("alongside", items[0].key);
     try t.expectEqualStrings("Install alongside (keep existing OS)", items[0].label);
@@ -84,7 +86,7 @@ test "disk strategies gating" {
     const win = model.diskStrategiesFor(.{ .parts = parts, .windows = true, .gpt = true, .esp_kind = "windows", .probe_verdict = "ok" });
     try t.expectEqualStrings("Install alongside Windows", win[0].label);
 
-    const noesp: system.DiskLayout = .{ .parts = parts, .gpt = true, .probe_verdict = "no-esp" };
+    const noesp: disks.DiskLayout = .{ .parts = parts, .gpt = true, .probe_verdict = "no-esp" };
     const it = model.diskStrategiesFor(noesp)[0];
     try h.expectContains(it.hint, "unavailable");
     try h.expectContains(it.hint, "no EFI system partition");
@@ -116,11 +118,11 @@ test "resize shift-key dispatch" {
     defer e.deinit();
     var m = resize_test.carveModel(0); // the NTFS target is pre-selected; row 0 is the resize row
     const base = m.carve_take_mib;
-    m.partKey("shift+right");
+    layout.partKey(&m, "shift+right");
     try t.expectEqual(base + layout.carve_big_step_mib, m.carve_take_mib);
-    m.partKey("shift+left");
+    layout.partKey(&m, "shift+left");
     try t.expectEqual(base, m.carve_take_mib);
-    m.partKey("right");
+    layout.partKey(&m, "right");
     try t.expectEqual(base + layout.carve_step_mib, m.carve_take_mib);
 }
 
@@ -133,7 +135,7 @@ test "the resize footer hint tracks the state" {
     active.flow = flow;
     active.idx = 0;
     active.w = 112;
-    const f = active.footer();
+    const f = views.footer(&active);
     try h.expectContains(f, "space to take");
     try h.expectContains(f, "±big");
     var idle = resize_test.carveModel(200); // a roomy gap: nothing pre-selected
@@ -141,7 +143,7 @@ test "the resize footer hint tracks the state" {
     idle.idx = 0;
     idle.w = 112;
     idle.lsel = 1; // the resize row
-    try t.expect(!h.contains(idle.footer(), "±big"));
+    try t.expect(!h.contains(views.footer(&idle), "±big"));
 }
 
 pub fn reviewModel() Model {
@@ -170,7 +172,7 @@ test "review copy for a void ESP" {
     var m = reviewModel();
     m.esp_kind = "void";
     m.existing_boot = "none";
-    const body = m.reviewBody(100);
+    const body = views.reviewBody(&m, 100);
     try h.expectContains(body, "alongside (keep existing OS)");
     try t.expect(!h.contains(body, "ERASING"));
     try h.expectContains(body, "shared existing ESP");
@@ -186,7 +188,7 @@ test "review copy for a linux ESP with a boot entry" {
     var m = reviewModel();
     m.esp_kind = "linux";
     m.existing_boot = "/EFI/systemd/systemd-bootx64.efi";
-    const body = m.reviewBody(100);
+    const body = views.reviewBody(&m, 100);
     try h.expectContains(body, "Linux (existing)");
     try t.expect(!h.contains(body, "firmware menu only"));
 }
@@ -198,7 +200,7 @@ test "review copy for a dedicated ESP" {
     m.esp_kind = "windows";
     m.existing_boot = "/EFI/Microsoft/Boot/bootmgfw.efi";
     m.esp_free_kib = 6144;
-    const body = m.reviewBody(100);
+    const body = views.reviewBody(&m, 100);
     try h.expectContains(body, "dedicated Void ESP");
     try h.expectContains(body, "existing Windows ESP is untouched");
     try t.expect(!h.contains(body, "backed up first"));
@@ -213,7 +215,7 @@ test "review reclaim wording" {
     m.existing_boot = "/EFI/Microsoft/Boot/bootmgfw.efi";
     m.reclaim = &.{.{ .dev = "previous Void", .size = 8 }};
     m.reclaim_g = 8;
-    const body = m.reviewBody(100);
+    const body = views.reviewBody(&m, 100);
     try t.expect(!h.contains(body, "ERASING"));
     try h.expectContains(body, "reclaiming 1 leftover partition(s) (8G) from a failed prior install");
     try t.expect(!h.contains(body, "your other OS is untouched"));
@@ -228,9 +230,9 @@ test "review shows no ERASING for alongside" {
     m.existing = &.{ .{ .dev = "p1" }, .{ .dev = "p2" } };
     m.reclaim = &.{.{ .dev = "previous Void", .size = 8 }};
     m.reclaim_g = 8;
-    try t.expect(!h.contains(m.reviewBody(100), "ERASING"));
+    try t.expect(!h.contains(views.reviewBody(&m, 100), "ERASING"));
     m.picks.put("disk", "whole");
-    try h.expectContains(m.reviewBody(100), "ERASING");
+    try h.expectContains(views.reviewBody(&m, 100), "ERASING");
 }
 
 // A disk with more than one ESP shows the multi-ESP note naming the shared kind.
@@ -241,9 +243,9 @@ test "review copy for several ESPs" {
     m.esp_kind = "windows";
     m.existing_boot = "/EFI/Microsoft/Boot/bootmgfw.efi";
     m.esp_count = 2;
-    const body = m.reviewBody(100);
+    const body = views.reviewBody(&m, 100);
     try h.expectContains(body, "2 EFI partitions found");
     try h.expectContains(body, "shares the windows ESP");
     m.esp_count = 1;
-    try t.expect(!h.contains(m.reviewBody(100), "EFI partitions found"));
+    try t.expect(!h.contains(views.reviewBody(&m, 100), "EFI partitions found"));
 }

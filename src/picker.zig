@@ -5,6 +5,9 @@ const ui = @import("ui.zig");
 const banner = @import("banner.zig");
 const fuzzy = @import("fuzzy.zig");
 const i18n = @import("i18n.zig");
+const strings = @import("strings.zig");
+
+const has = strings.has;
 
 pub const Item = struct {
     key: []const u8,
@@ -20,6 +23,28 @@ pub const Tag = struct { key: []const u8, text: []const u8 };
 
 pub const Result = ?usize; // the committed item's index in items
 
+/// What a multi-select step keeps: the main pick and the extras beside it.
+pub const Selection = struct {
+    main: []const u8 = "",
+    extras: []const []const u8 = &.{}, // never the main pick nor a pinned key
+};
+
+/// Multi-select settings (see Picker.setMulti): enter commits the main pick,
+/// tab (and space outside a search) ticks extras to keep beside it.
+pub const Multi = struct {
+    sel: Selection = .{},
+    /// Always kept, never unticked. The main pick is pinned too.
+    pinned: []const []const u8 = &.{},
+    main_tag: []const u8 = "", // shown beside the main pick
+    hint: []const u8 = "", // replaces "/ filter" on the status line
+    tags: []const Tag = &.{}, // extra per-item tags (several may share a key)
+    /// Without a query, the main pick and the kept items float to the top;
+    /// off, the list keeps its order (group headers).
+    float_kept: bool = true,
+    /// "+N" extras on the status line.
+    count_extras: bool = true,
+};
+
 pub const Picker = struct {
     items: []const Item = &.{},
     matches: std.ArrayList(usize) = .empty,
@@ -32,17 +57,9 @@ pub const Picker = struct {
     /// Item keys that render dimmed and refuse to commit.
     disabled: []const []const u8 = &.{},
 
-    // Multi-select (see setMulti): enter commits the main pick, tab (and space
-    // outside a search) ticks extras to keep beside it. Without a query the
-    // main pick and the ticked items float to the top.
-    multi: bool = false,
-    main: []const u8 = "", // the main pick's key
-    ticked: []const []const u8 = &.{}, // extra keys, never the main one
-    main_tag: []const u8 = "", // shown beside the main pick
-    hint: []const u8 = "", // replaces "/ filter" on the status line
-    tags: []const Tag = &.{}, // extra per-item tags (several may share a key)
-    /// Keep list order (group headers) instead of floating kept items up.
-    grouped: bool = false,
+    multi: ?Multi = null, // null: a single pick
+    /// Set by the last update when it tried to untick a pinned item.
+    pinned_hit: bool = false,
 
     pub fn init(items: []const Item, numbered: bool) Picker {
         var p: Picker = .{ .items = items, .numbered = numbered, .height = 8 };
@@ -50,22 +67,54 @@ pub const Picker = struct {
         return p;
     }
 
-    /// Turns on multi-select with the main pick and the extras chosen so far.
-    /// Keys that are not in the list are dropped.
-    pub fn setMulti(p: *Picker, main: []const u8, extras: []const []const u8, main_tag: []const u8, hint: []const u8) void {
-        p.multi = true;
-        p.main = if (p.indexOf(main) != null) main else "";
-        p.main_tag = main_tag;
-        p.hint = hint;
+    /// Turns on multi-select with the selection made so far. Keys that are not
+    /// in the list are dropped, and an extra that is main or pinned is not
+    /// repeated.
+    pub fn setMulti(p: *Picker, mu: Multi) void {
+        var m = mu;
+        if (p.indexOf(m.sel.main) == null) m.sel.main = "";
+        p.multi = m;
         var list: std.ArrayList([]const u8) = .empty;
-        for (extras) |e| {
-            if (p.indexOf(e) == null or std.mem.eql(u8, e, p.main) or has(list.items, e)) continue;
+        for (mu.sel.extras) |e| {
+            if (p.indexOf(e) == null or p.isPinned(e) or has(list.items, e)) continue;
             app.append([]const u8, &list, e);
         }
-        p.ticked = list.items;
+        p.multi.?.sel.extras = list.items;
         p.cursor = 0;
         p.offset = 0;
         p.refilter();
+    }
+
+    /// Replaces the pinned keys. A key that loses its pin stays ticked.
+    pub fn setPinned(p: *Picker, pinned: []const []const u8) void {
+        if (p.multi == null) return;
+        const mu = &p.multi.?;
+        const old = mu.pinned;
+        mu.pinned = pinned;
+        var extras: []const []const u8 = &.{};
+        for (mu.sel.extras) |e| {
+            if (!p.isPinned(e)) extras = with(app.arena, extras, e);
+        }
+        for (old) |o| {
+            if (!p.isPinned(o)) extras = with(app.arena, extras, o);
+        }
+        mu.sel.extras = extras;
+        p.refilter();
+    }
+
+    /// The selection so far (empty for a single pick).
+    pub fn selection(p: Picker) Selection {
+        return if (p.multi) |mu| mu.sel else .{};
+    }
+
+    /// Every kept key: the main pick, the pinned ones, then the extras.
+    pub fn kept(p: Picker) []const []const u8 {
+        const mu = p.multi orelse return &.{};
+        var out: []const []const u8 = &.{};
+        out = with(app.arena, out, mu.sel.main);
+        for (mu.pinned) |k| out = with(app.arena, out, k);
+        for (mu.sel.extras) |k| out = with(app.arena, out, k);
+        return out;
     }
 
     fn indexOf(p: Picker, key: []const u8) ?usize {
@@ -77,22 +126,30 @@ pub const Picker = struct {
         return has(p.disabled, key);
     }
 
-    pub fn isTicked(p: Picker, key: []const u8) bool {
-        return has(p.ticked, key);
+    /// The main pick or a pinned key: kept, and never unticked.
+    pub fn isPinned(p: Picker, key: []const u8) bool {
+        const mu = p.multi orelse return false;
+        return (mu.sel.main.len > 0 and std.mem.eql(u8, key, mu.sel.main)) or has(mu.pinned, key);
     }
 
-    /// The main pick or a ticked extra: what the step keeps.
-    fn isKept(p: Picker, key: []const u8) bool {
-        return p.multi and (std.mem.eql(u8, key, p.main) or p.isTicked(key));
+    /// Pinned or a ticked extra: what the step keeps.
+    pub fn isKept(p: Picker, key: []const u8) bool {
+        const mu = p.multi orelse return false;
+        return p.isPinned(key) or has(mu.sel.extras, key);
     }
 
-    /// Ticks or unticks the item under the cursor. The main pick is always
-    /// kept, so it does not toggle. The cursor stays on its row.
+    /// Ticks or unticks the item under the cursor. A pinned item does not
+    /// toggle (pinned_hit says so). The cursor stays on its row.
     pub fn toggle(p: *Picker) void {
-        if (!p.multi or p.count() == 0 or p.isHeader(p.cursor)) return;
+        if (p.multi == null or p.count() == 0 or p.isHeader(p.cursor)) return;
         const key = p.items[p.matches.items[@intCast(p.cursor)]].key;
-        if (std.mem.eql(u8, key, p.main) or p.isDisabled(key)) return;
-        p.ticked = if (p.isTicked(key)) without(p.ticked, key) else with(p.ticked, key);
+        if (p.isDisabled(key)) return;
+        if (p.isPinned(key)) {
+            p.pinned_hit = true;
+            return;
+        }
+        const sel = &p.multi.?.sel;
+        sel.extras = if (has(sel.extras, key)) without(sel.extras, key) else with(app.arena, sel.extras, key);
         p.refilter();
     }
 
@@ -103,11 +160,13 @@ pub const Picker = struct {
     pub fn refilter(p: *Picker) void {
         // A fresh list: copies of a picker must not share match storage.
         var list: std.ArrayList(usize) = .empty;
-        if (p.query.len == 0 and p.multi and !p.grouped) {
-            // The main pick, then the ticked ones in list order, then the rest.
-            if (p.indexOf(p.main)) |i| app.append(usize, &list, i);
+        const float = if (p.multi) |mu| mu.float_kept else false;
+        if (p.query.len == 0 and float) {
+            // The main pick, then the other kept ones in list order, then the rest.
+            const main = p.multi.?.sel.main;
+            if (p.indexOf(main)) |i| app.append(usize, &list, i);
             for (p.items, 0..) |it, i| {
-                if (p.isTicked(it.key)) app.append(usize, &list, i);
+                if (p.isKept(it.key) and !std.mem.eql(u8, it.key, main)) app.append(usize, &list, i);
             }
             for (p.items, 0..) |it, i| {
                 if (!p.isKept(it.key)) app.append(usize, &list, i);
@@ -196,9 +255,9 @@ pub const Picker = struct {
         const idx = p.matches.items[@intCast(row)];
         const key = p.items[idx].key;
         if (p.isDisabled(key)) return null;
-        if (p.multi) {
-            p.main = key;
-            p.ticked = without(p.ticked, key);
+        if (p.multi) |*mu| {
+            mu.sel.main = key;
+            mu.sel.extras = without(mu.sel.extras, key);
         }
         return idx;
     }
@@ -209,6 +268,7 @@ pub const Picker = struct {
                 return std.mem.eql(u8, k, want);
             }
         }.f;
+        p.pinned_hit = false;
         if (p.searching) {
             if (eql(key, "esc")) {
                 p.searching = false;
@@ -266,10 +326,12 @@ pub const Picker = struct {
 
     /// The main pick's tag and any extra tags for key, joined.
     fn tagOf(p: Picker, key: []const u8) []const u8 {
+        const mu = p.multi orelse return "";
         var parts: std.ArrayList([]const u8) = .empty;
-        if (p.multi and p.main.len > 0 and std.mem.eql(u8, key, p.main)) app.append([]const u8, &parts, p.main_tag);
-        for (p.tags) |tg| {
-            if (std.mem.eql(u8, tg.key, key)) app.append([]const u8, &parts, tg.text);
+        // Rendered every frame: the list lives in the frame arena.
+        if (mu.sel.main.len > 0 and std.mem.eql(u8, key, mu.sel.main)) parts.append(ui.fa, mu.main_tag) catch app.oom();
+        for (mu.tags) |tg| {
+            if (std.mem.eql(u8, tg.key, key)) parts.append(ui.fa, tg.text) catch app.oom();
         }
         return ui.joinSep(parts.items, " · ");
     }
@@ -290,7 +352,7 @@ pub const Picker = struct {
             if (p.numbered) num = if (vi < 9) ui.fmt("{d} ", .{@as(u64, @intCast(vi + 1))}) else "  ";
             // Multi-select adds a tick column after the cursor.
             var mark: []const u8 = "";
-            if (p.multi) mark = if (p.isKept(it.key)) ui.cat(&.{ ui.fg(ui.c_green, ui.g.check), " " }) else "  ";
+            if (p.multi != null) mark = if (p.isKept(it.key)) ui.cat(&.{ ui.fg(ui.c_green, ui.g.check), " " }) else "  ";
             const left = if (p.isDisabled(it.key))
                 ui.cat(&.{ "  ", mark, ui.fg(ui.c_dim, num), ui.fg(ui.c_dim, it.label) })
             else if (sel)
@@ -327,25 +389,24 @@ pub const Picker = struct {
         while (i < p.height) : (i += 1) b.add(&.{"\n"});
         const n = p.itemCount();
         var pos = ui.fmt("{d}/{d}", .{ if (n == 0) 0 else p.itemPos(p.cursor) + 1, n });
-        if (p.multi and p.ticked.len > 0 and !p.grouped) pos = ui.fmt("{s} · +{d}", .{ pos, p.ticked.len });
+        if (p.multi) |mu| {
+            if (mu.count_extras and mu.sel.extras.len > 0) pos = ui.fmt("{s} · +{d}", .{ pos, mu.sel.extras.len });
+        }
         if (p.searching or p.query.len > 0) {
             b.add(&.{ "\n", ui.fg(ui.c_brand, ui.cat(&.{ "/", p.query, "▏" })), "  ", ui.fg(ui.c_dim, pos) });
         } else {
-            const hint = if (p.hint.len > 0) p.hint else i18n.t("/ filter");
+            const hint = if (p.multi != null and p.multi.?.hint.len > 0) p.multi.?.hint else i18n.t("/ filter");
             b.add(&.{ "\n", ui.fg(ui.c_dim, ui.truncW(ui.cat(&.{ pos, "   · ", hint }), w)) });
         }
         return b.str();
     }
 };
 
-fn has(list: []const []const u8, key: []const u8) bool {
-    for (list) |k| if (std.mem.eql(u8, k, key)) return true;
-    return false;
-}
-
-/// A new list: copies of a picker must not share tick storage.
-fn with(list: []const []const u8, key: []const u8) []const []const u8 {
-    const out = app.arena.alloc([]const u8, list.len + 1) catch app.oom();
+/// list plus key, as a new list in a (copies of a picker must not share tick
+/// storage); list itself when key is empty or already there.
+pub fn with(a: std.mem.Allocator, list: []const []const u8, key: []const u8) []const []const u8 {
+    if (key.len == 0 or has(list, key)) return list;
+    const out = a.alloc([]const u8, list.len + 1) catch app.oom();
     @memcpy(out[0..list.len], list);
     out[list.len] = key;
     return out;

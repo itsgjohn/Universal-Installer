@@ -2,13 +2,16 @@
 const std = @import("std");
 const t = std.testing;
 const app = @import("app.zig");
-const system = @import("system.zig");
+const disks = @import("disks.zig");
+const lists = @import("lists.zig");
 const model = @import("model.zig");
 const custom = @import("custom.zig");
 const snapshot = @import("snapshot.zig");
 const update = @import("update.zig");
 const views = @import("views.zig");
 const h = @import("testing.zig");
+const install = @import("install.zig");
+const layout = @import("layout.zig");
 const Model = h.Model;
 
 const p1 = "/dev/nvme0n1p1";
@@ -31,7 +34,7 @@ fn mutParts(m: *Model) []h.Part {
 }
 
 fn isESP(p: h.Part) bool {
-    return std.mem.eql(u8, p.ptype, system.esp_type_guid);
+    return std.mem.eql(u8, p.ptype, disks.esp_type_guid);
 }
 
 test "parsed partitions keep their device detail" {
@@ -58,9 +61,9 @@ test "custom block reason" {
     var small = customModel(p1, p3);
     mutParts(&small)[2].bytes = 1 << 30;
     var esp_root = customModel(p1, p2);
-    mutParts(&esp_root)[1].ptype = system.esp_type_guid;
+    mutParts(&esp_root)[1].ptype = disks.esp_type_guid;
     var mbr = customModel(p1, p3);
-    mutParts(&mbr)[0].ptype = system.esp_type_mbr;
+    mutParts(&mbr)[0].ptype = disks.esp_type_mbr;
     var other_disk = customModel(p1, p3);
     other_disk.disk_dev = "/dev/sda";
     var empty = customModel("", "");
@@ -81,7 +84,7 @@ test "custom block reason" {
         .{ .m = other_disk, .want = "this disk" },
     };
     for (cases) |c| {
-        const got = c.m.customBlockReason();
+        const got = custom.customBlockReason(&c.m);
         if (c.want.len == 0) try t.expectEqualStrings("", got) else try h.expectContains(got, c.want);
     }
 }
@@ -91,17 +94,17 @@ test "a non-vfat or non-ESP EFI partition is rejected" {
     defer e.deinit();
     var m = customModel(p1, p3);
     mutParts(&m)[0].raw_fs = "ext4";
-    try h.expectContains(m.customBlockReason(), "no FAT filesystem");
+    try h.expectContains(custom.customBlockReason(&m), "no FAT filesystem");
     m = customModel(p1, p3);
     mutParts(&m)[0].ptype = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
-    try h.expectContains(m.customBlockReason(), "not an EFI System");
+    try h.expectContains(custom.customBlockReason(&m), "not an EFI System");
 }
 
 test "custom env" {
     const e = h.Env.init();
     defer e.deinit();
     var m = customModel(p1, p3);
-    var env = m.installEnv();
+    var env = install.installEnv(&m);
     for ([_][]const u8{ "VOID_STRATEGY=custom", "VOID_EFI_PART=" ++ p1, "VOID_EFI_FORMAT=0", "VOID_ROOT_PART=" ++ p3 }) |want| {
         try t.expect(h.envHas(env, want));
     }
@@ -112,7 +115,7 @@ test "custom env" {
     }
     m.custom.format_efi = true;
     m.wipe_stage = 2;
-    env = m.installEnv();
+    env = install.installEnv(&m);
     try t.expect(h.envHas(env, "VOID_EFI_FORMAT=1"));
     try t.expect(h.envHas(env, "VOID_WIPE_CONFIRMED=1"));
 }
@@ -122,7 +125,7 @@ test "sized strategies carry no custom env" {
     defer e.deinit();
     var m = customModel(p1, p3);
     m.picks.put("disk", "whole");
-    for (m.installEnv()) |line| {
+    for (install.installEnv(&m)) |line| {
         try t.expect(!std.mem.startsWith(u8, line, "VOID_ROOT_PART="));
         try t.expect(!std.mem.startsWith(u8, line, "VOID_EFI_"));
     }
@@ -154,7 +157,7 @@ test "the cfdisk action targets the picked disk" {
     const e = h.Env.init();
     defer e.deinit();
     var m = customModel("", "");
-    const cmd = m.customKey("enter");
+    const cmd = custom.customKey(&m, "enter");
     try t.expectEqualStrings("/dev/nvme0n1", cmd.cfdisk);
     const argv = custom.cfdiskArgv("/x.img");
     try t.expectEqualStrings("cfdisk /x.img", try std.mem.join(app.arena, " ", argv));
@@ -165,11 +168,11 @@ test "offline repository handoff" {
     defer e.deinit();
     app.paths.offline_repo = e.dir;
     var m = customModel(p1, p3);
-    try t.expect(h.envHas(m.installEnv(), "VOID_ONLINE=1")); // empty directory
+    try t.expect(h.envHas(install.installEnv(&m), "VOID_ONLINE=1")); // empty directory
     for ([_][]const u8{ "x86_64-repodata", "base-1_1.x86_64.xbps" }) |name| {
         try std.Io.Dir.cwd().writeFile(t.io, .{ .sub_path = app.join(&.{ e.dir, "/", name }), .data = "" });
     }
-    const env = m.installEnv();
+    const env = install.installEnv(&m);
     try t.expect(h.envHas(env, "VOID_ONLINE=0"));
     try t.expect(h.envHas(env, app.join(&.{ "VOID_OFFLINE_REPO=", e.dir })));
 }
@@ -177,7 +180,7 @@ test "offline repository handoff" {
 test "defaults reach the env" {
     const e = h.Env.init();
     defer e.deinit();
-    const env = h.strategy("whole").installEnv();
+    const env = install.installEnv(&h.strategy("whole"));
     for ([_][]const u8{ "VOID_HOSTNAME=void", "VOID_KEYMAP=us", "VOID_LOCALE=en_US.UTF-8", "VOID_TIMEZONE=UTC" }) |want| {
         try t.expect(h.envHas(env, want));
     }
@@ -186,7 +189,7 @@ test "defaults reach the env" {
 test "locale -a entries use the SUPPORTED spelling" {
     const e = h.Env.init();
     defer e.deinit();
-    const got = system.utf8Locales("C\nde_DE.utf8\nsr_RS.utf8@latin\nPOSIX");
+    const got = lists.utf8Locales("C\nde_DE.utf8\nsr_RS.utf8@latin\nPOSIX");
     try t.expectEqual(2, got.len);
     try t.expectEqualStrings("de_DE.UTF-8", got[0]);
     try t.expectEqualStrings("sr_RS.UTF-8@latin", got[1]);
@@ -265,7 +268,7 @@ test "custom review demands ERASE" {
     try t.expectEqual(update.Cmd.none, update.onKey(&m, "enter"));
     try t.expectEqual(1, m.wipe_stage);
     try t.expectEqual(model.State.wizard, m.state);
-    const body = h.stripSgr(m.reviewBody(72));
+    const body = h.stripSgr(views.reviewBody(&m, 72));
     for ([_][]const u8{ "custom partitions", p3, "kept, not formatted", "type ERASE" }) |want| {
         try h.expectContains(body, want);
     }
@@ -290,8 +293,8 @@ test "custom screens fit small grids" {
             m.h = sz[1];
             m.enter_pos = 1;
             h.atStep(&m, "custom");
-            if (stage != .menu) m.openCustomPicker(stage);
-            const box = views.frameBox(m.fittedFrame());
+            if (stage != .menu) custom.openCustomPicker(&m, stage);
+            const box = views.frameBox(views.fittedFrame(&m));
             if (box.w > sz[0] or box.h > sz[1]) {
                 std.debug.print("stage {t} at {d}x{d} rendered {d}x{d}\n", .{ stage, sz[0], sz[1], box.w, box.h });
                 return error.TestUnexpectedResult;
@@ -301,7 +304,7 @@ test "custom screens fit small grids" {
         m.w = sz[0];
         m.h = sz[1];
         m.enter_pos = 1;
-        const got = h.stripSgr(m.fittedFrame());
+        const got = h.stripSgr(views.fittedFrame(&m));
         for ([_][]const u8{ p3, "Yes", "No" }) |want| try h.expectContains(got, want);
     }
 }
@@ -311,10 +314,10 @@ test "BIOS blocks and Secure Boot only notes" {
     defer e.deinit();
     var m = customReview(p3);
     m.hw_secure_boot = true;
-    try t.expectEqualStrings("", m.reviewBlockReason());
-    try h.expectContains(h.stripSgr(m.reviewBody(72)), "Secure Boot is enabled");
+    try t.expectEqualStrings("", layout.reviewBlockReason(&m));
+    try h.expectContains(h.stripSgr(views.reviewBody(&m, 72)), "Secure Boot is enabled");
     m.hw_bios = true;
-    try h.expectContains(m.reviewBlockReason(), "UEFI-only");
+    try h.expectContains(layout.reviewBlockReason(&m), "UEFI-only");
     h.atStep(&m, "hardware");
     _ = update.onKey(&m, "enter");
     try t.expectEqualStrings("hardware", m.cur().key);
