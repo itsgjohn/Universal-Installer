@@ -1,0 +1,991 @@
+=== plain 14
+hello    world
+=== fg 27
+[38;2;234;226;213mhello[m
+=== fg_empty 22
+[38;2;234;226;213m[m
+=== fg_multiline 95
+[38;2;140;133;122mone[m      
+[38;2;140;133;122mtwo words[m
+[38;2;140;133;122m[m         
+=== bold 25
+[1;38;2;199;93;43mYes[m
+=== faint 33
+[2;38;2;136;165;125m███[m
+=== bold_faint_bg 36
+[1;2;38;2;6;6;7;48;2;199;93;43mx[m
+=== button_on 82
+[48;2;199;93;43m   [m[1;38;2;6;6;7;48;2;199;93;43mYes[m[48;2;199;93;43m   [m
+=== button_off 8
+   No   
+=== pad_multi 63
+               
+  a            
+  longer line  
+               
+=== pad_fg 79
+        
+   [38;2;234;226;213mab[m   
+   [38;2;234;226;213mc[m    
+        
+=== width_wrap 158
+[38;2;140;133;122mThis person can install apps[m  
+[38;2;140;133;122mand manage other accounts,[m    
+[38;2;140;133;122mlike archinstall's sudo user.[m 
+=== width_wrap_narrow 199
+[38;2;178;74;56m⚠[m           
+[38;2;178;74;56msupercalifra[m
+[38;2;178;74;56mgilistic[m    
+[38;2;178;74;56mexpialidocio[m
+[38;2;178;74;56mus word-[m    
+[38;2;178;74;56mwith-dash x[m 
+=== width_wrap_nl 32
+ab  cd    
+          
+efgh ij   
+=== width_pad 41
+  short words here  
+  and there         
+=== border_normal 421
+[38;2;140;133;122m┌────────────────┐[m
+[38;2;140;133;122m│[m                [38;2;140;133;122m│[m
+[38;2;140;133;122m│[m   card         [38;2;140;133;122m│[m
+[38;2;140;133;122m│[m   wider line   [38;2;140;133;122m│[m
+[38;2;140;133;122m│[m                [38;2;140;133;122m│[m
+[38;2;140;133;122m└────────────────┘[m
+=== border_double_center 554
+[38;2;136;165;125m╔════════════════════╗[m
+[38;2;136;165;125m║[m                    [38;2;136;165;125m║[m
+[38;2;136;165;125m║[m   Void installed   [38;2;136;165;125m║[m
+[38;2;136;165;125m║[m         ok         [38;2;136;165;125m║[m
+[38;2;136;165;125m║[m     [38;2;140;133;122mreboot now[m     [38;2;136;165;125m║[m
+[38;2;136;165;125m║[m                    [38;2;136;165;125m║[m
+[38;2;136;165;125m╚════════════════════╝[m
+=== border_ascii 141
+[38;2;58;54;48m+----+[m
+[38;2;58;54;48m|[m x  [38;2;58;54;48m|[m
+[38;2;58;54;48m|[m yy [38;2;58;54;48m|[m
+[38;2;58;54;48m+----+[m
+=== border_nofg 58
+┌─────┐
+│é中文│
+└─────┘
+=== border_styled_inner 328
+[38;2;178;74;56m┌──────────┐[m
+[38;2;178;74;56m│[m          [38;2;178;74;56m│[m
+[38;2;178;74;56m│[m   [38;2;234;226;213ma[m [1;38;2;199;93;43mbc[m   [38;2;178;74;56m│[m
+[38;2;178;74;56m│[m          [38;2;178;74;56m│[m
+[38;2;178;74;56m└──────────┘[m
+=== height 7
+a
+b
+ 
+ 
+=== width_height_align 29
+       ab
+         
+         
+=== align_center_odd 14
+ a  
+bcde
+ fg 
+=== align_center_width 30
+  [38;2;234;226;213mabc[m   
+=== joinv_left 52
+a  
+bb 
+ccc
+[38;2;199;93;43mxx[m 
+中 
+   
+   
+q  
+=== joinh_left 44
+a  [38;2;199;93;43mxx[m  
+bb 中q 
+ccc    
+=== joinv1_left 1
+x
+=== placeh_left 57
+ab         
+[38;2;140;133;122mcde[m        
+f          
+=== placeh_even_left 10
+abc       
+=== placeh_toosmall_left 3
+abc
+=== placev_left 16
+ab
+c
+  
+  
+  
+  
+=== placev_odd_left 13
+ab
+c
+  
+  
+  
+=== place_left 39
+ab     
+c      
+       
+       
+       
+=== joinv_center 52
+ a 
+ bb
+ccc
+ [38;2;199;93;43mxx[m
+ 中
+   
+   
+ q 
+=== joinh_center 44
+a      
+bb [38;2;199;93;43mxx[m  
+ccc中q 
+=== joinv1_center 1
+x
+=== placeh_center 57
+    ab     
+    [38;2;140;133;122mcde[m    
+     f     
+=== placeh_even_center 10
+   abc    
+=== placeh_toosmall_center 3
+abc
+=== placev_center 16
+  
+  
+ab
+c
+  
+  
+=== placev_odd_center 13
+  
+ab
+c
+  
+  
+=== place_center 39
+       
+  ab   
+   c   
+       
+       
+=== joinv_right 52
+  a
+ bb
+ccc
+ [38;2;199;93;43mxx[m
+ 中
+   
+   
+  q
+=== joinh_right 44
+a      
+bb [38;2;199;93;43mxx[m  
+ccc中q 
+=== joinv1_right 1
+x
+=== placeh_right 57
+         ab
+        [38;2;140;133;122mcde[m
+          f
+=== placeh_even_right 10
+       abc
+=== placeh_toosmall_right 3
+abc
+=== placev_right 16
+  
+  
+  
+  
+ab
+c
+=== placev_odd_right 13
+  
+  
+  
+ab
+c
+=== place_right 39
+       
+       
+       
+     ab
+      c
+=== joinh_top_pad 54
+▸ step  ┌─┐
+· two   │x│
+        └─┘
+=== width_0 3
+0 1
+=== width_1 3
+3 1
+=== width_2 4
+12 1
+=== width_3 4
+13 1
+=== width_4 3
+0 1
+=== width_5 3
+6 1
+=== width_6 3
+1 1
+=== width_7 3
+2 1
+=== width_8 3
+2 1
+=== width_9 3
+2 1
+=== width_10 3
+2 1
+=== width_11 3
+2 1
+=== width_12 3
+2 1
+=== width_13 3
+8 1
+=== width_14 3
+6 3
+=== width_15 3
+6 1
+=== width_16 3
+7 1
+=== width_17 3
+1 1
+=== width_18 3
+1 1
+=== trunc_0_0 0
+
+=== truncnt_0_0 0
+
+=== trunc_0_1 0
+
+=== truncnt_0_1 0
+
+=== trunc_0_3 0
+
+=== truncnt_0_3 0
+
+=== trunc_0_5 0
+
+=== truncnt_0_5 0
+
+=== trunc_0_8 0
+
+=== truncnt_0_8 0
+
+=== trunc_1_0 0
+
+=== truncnt_1_0 0
+
+=== trunc_1_1 3
+…
+=== truncnt_1_1 1
+a
+=== trunc_1_3 3
+abc
+=== truncnt_1_3 3
+abc
+=== trunc_1_5 3
+abc
+=== truncnt_1_5 3
+abc
+=== trunc_1_8 3
+abc
+=== truncnt_1_8 3
+abc
+=== trunc_2_0 0
+
+=== truncnt_2_0 0
+
+=== trunc_2_1 3
+…
+=== truncnt_2_1 3
+─
+=== trunc_2_3 9
+─┌…
+=== truncnt_2_3 9
+─┌┐
+=== trunc_2_5 15
+─┌┐└…
+=== truncnt_2_5 15
+─┌┐└┘
+=== trunc_2_8 24
+─┌┐└┘│═…
+=== truncnt_2_8 24
+─┌┐└┘│═╔
+=== trunc_3_0 0
+
+=== truncnt_3_0 0
+
+=== trunc_3_1 3
+…
+=== truncnt_3_1 3
+✓
+=== trunc_3_3 8
+✓·…
+=== truncnt_3_3 8
+✓·▸
+=== trunc_3_5 14
+✓·▸▌…
+=== truncnt_3_5 14
+✓·▸▌❯
+=== trunc_3_8 23
+✓·▸▌❯▏▲…
+=== truncnt_3_8 23
+✓·▸▌❯▏▲●
+=== trunc_4_0 0
+
+=== truncnt_4_0 0
+
+=== trunc_4_1 0
+
+=== truncnt_4_1 0
+
+=== trunc_4_3 0
+
+=== truncnt_4_3 0
+
+=== trunc_4_5 0
+
+=== truncnt_4_5 0
+
+=== trunc_4_8 0
+
+=== truncnt_4_8 0
+
+=== trunc_5_0 0
+
+=== truncnt_5_0 0
+
+=== trunc_5_1 3
+…
+=== truncnt_5_1 0
+
+=== trunc_5_3 6
+中…
+=== truncnt_5_3 3
+中
+=== trunc_5_5 9
+中文…
+=== truncnt_5_5 6
+中文
+=== trunc_5_8 9
+中文字
+=== truncnt_5_8 9
+中文字
+=== trunc_6_0 0
+
+=== truncnt_6_0 0
+
+=== trunc_6_1 2
+é
+=== truncnt_6_1 2
+é
+=== trunc_6_3 2
+é
+=== truncnt_6_3 2
+é
+=== trunc_6_5 2
+é
+=== truncnt_6_5 2
+é
+=== trunc_6_8 2
+é
+=== truncnt_6_8 2
+é
+=== trunc_7_0 0
+
+=== truncnt_7_0 0
+
+=== trunc_7_1 3
+…
+=== truncnt_7_1 3
+é
+=== trunc_7_3 4
+éx
+=== truncnt_7_3 4
+éx
+=== trunc_7_5 4
+éx
+=== truncnt_7_5 4
+éx
+=== trunc_7_8 4
+éx
+=== truncnt_7_8 4
+éx
+=== trunc_8_0 0
+
+=== truncnt_8_0 0
+
+=== trunc_8_1 3
+…
+=== truncnt_8_1 0
+
+=== trunc_8_3 4
+👍
+=== truncnt_8_3 4
+👍
+=== trunc_8_5 4
+👍
+=== truncnt_8_5 4
+👍
+=== trunc_8_8 4
+👍
+=== truncnt_8_8 4
+👍
+=== trunc_9_0 0
+
+=== truncnt_9_0 0
+
+=== trunc_9_1 3
+…
+=== truncnt_9_1 0
+
+=== trunc_9_3 8
+👍🏽
+=== truncnt_9_3 8
+👍🏽
+=== trunc_9_5 8
+👍🏽
+=== truncnt_9_5 8
+👍🏽
+=== trunc_9_8 8
+👍🏽
+=== truncnt_9_8 8
+👍🏽
+=== trunc_10_0 0
+
+=== truncnt_10_0 0
+
+=== trunc_10_1 3
+…
+=== truncnt_10_1 0
+
+=== trunc_10_3 18
+👨‍👩‍👧
+=== truncnt_10_3 18
+👨‍👩‍👧
+=== trunc_10_5 18
+👨‍👩‍👧
+=== truncnt_10_5 18
+👨‍👩‍👧
+=== trunc_10_8 18
+👨‍👩‍👧
+=== truncnt_10_8 18
+👨‍👩‍👧
+=== trunc_11_0 0
+
+=== truncnt_11_0 0
+
+=== trunc_11_1 3
+…
+=== truncnt_11_1 0
+
+=== trunc_11_3 6
+⚠️
+=== truncnt_11_3 6
+⚠️
+=== trunc_11_5 6
+⚠️
+=== truncnt_11_5 6
+⚠️
+=== trunc_11_8 6
+⚠️
+=== truncnt_11_8 6
+⚠️
+=== trunc_12_0 0
+
+=== truncnt_12_0 0
+
+=== trunc_12_1 3
+…
+=== truncnt_12_1 0
+
+=== trunc_12_3 8
+🇩🇪
+=== truncnt_12_3 8
+🇩🇪
+=== trunc_12_5 8
+🇩🇪
+=== truncnt_12_5 8
+🇩🇪
+=== trunc_12_8 8
+🇩🇪
+=== truncnt_12_8 8
+🇩🇪
+=== trunc_13_0 0
+
+=== truncnt_13_0 16
+[38;2;1;2;3m[m
+=== trunc_13_1 19
+[38;2;1;2;3m…[m
+=== truncnt_13_1 17
+[38;2;1;2;3mh[m
+=== trunc_13_3 21
+[38;2;1;2;3mhi[m…
+=== truncnt_13_3 19
+[38;2;1;2;3mhi[m 
+=== trunc_13_5 23
+[38;2;1;2;3mhi[m t…
+=== truncnt_13_5 21
+[38;2;1;2;3mhi[m th
+=== trunc_13_8 24
+[38;2;1;2;3mhi[m there
+=== truncnt_13_8 24
+[38;2;1;2;3mhi[m there
+=== trunc_14_0 0
+
+=== truncnt_14_0 0
+
+=== trunc_14_1 3
+…
+=== truncnt_14_1 2
+a
+
+=== trunc_14_3 6
+a
+l…
+=== truncnt_14_3 4
+a
+lo
+=== trunc_14_5 8
+a
+lon…
+=== truncnt_14_5 6
+a
+long
+=== trunc_14_8 10
+a
+longer
+b
+=== truncnt_14_8 10
+a
+longer
+b
+=== trunc_15_0 0
+
+=== truncnt_15_0 22
+[1;38;2;199;93;43m[m
+=== trunc_15_1 25
+[1;38;2;199;93;43m…[m
+=== truncnt_15_1 23
+[1;38;2;199;93;43mY[m
+=== trunc_15_3 27
+[1;38;2;199;93;43mYe…[m
+=== truncnt_15_3 25
+[1;38;2;199;93;43mYes[m
+=== trunc_15_5 29
+[1;38;2;199;93;43mYes[m …
+=== truncnt_15_5 26
+[1;38;2;199;93;43mYes[m 
+=== trunc_15_8 29
+[1;38;2;199;93;43mYes[m 中
+=== truncnt_15_8 29
+[1;38;2;199;93;43mYes[m 中
+=== trunc_16_0 0
+
+=== truncnt_16_0 0
+
+=== trunc_16_1 3
+…
+=== truncnt_16_1 1
+t
+=== trunc_16_3 5
+ta…
+=== truncnt_16_3 4
+tab	
+=== trunc_16_5 8
+tab	h…
+=== truncnt_16_5 6
+tab	he
+=== trunc_16_8 8
+tab	here
+=== truncnt_16_8 8
+tab	here
+=== trunc_17_0 0
+
+=== truncnt_17_0 0
+
+=== trunc_17_1 3
+ﬁ
+=== truncnt_17_1 3
+ﬁ
+=== trunc_17_3 3
+ﬁ
+=== truncnt_17_3 3
+ﬁ
+=== trunc_17_5 3
+ﬁ
+=== truncnt_17_5 3
+ﬁ
+=== trunc_17_8 3
+ﬁ
+=== truncnt_17_8 3
+ﬁ
+=== trunc_18_0 0
+
+=== truncnt_18_0 3
+​
+=== trunc_18_1 4
+​z
+=== truncnt_18_1 4
+​z
+=== trunc_18_3 4
+​z
+=== truncnt_18_3 4
+​z
+=== trunc_18_5 4
+​z
+=== truncnt_18_5 4
+​z
+=== trunc_18_8 4
+​z
+=== truncnt_18_8 4
+​z
+=== wrap_0_1 145
+T
+h
+i
+s
+p
+e
+r
+s
+o
+n
+c
+a
+n
+i
+n
+s
+t
+a
+l
+l
+a
+p
+p
+s
+a
+n
+d
+m
+a
+n
+a
+g
+e
+o
+t
+h
+e
+r
+a
+c
+c
+o
+u
+n
+t
+s
+,
+l
+i
+k
+e
+a
+r
+c
+h
+i
+n
+s
+t
+a
+l
+l
+'
+s
+s
+u
+d
+o
+u
+s
+e
+r
+.
+=== wrap_0_4 95
+This
+pers
+on
+can
+inst
+all
+apps
+and
+mana
+ge
+othe
+r
+acco
+unts
+,
+like
+arch
+inst
+all'
+s
+sudo
+user
+.
+=== wrap_0_7 87
+This
+person
+can
+install
+apps
+and
+manage
+other
+account
+s, like
+archins
+tall's
+sudo
+user.
+=== wrap_0_12 86
+This person
+can install
+apps and
+manage other
+accounts,
+like
+archinstall'
+s sudo user.
+=== wrap_0_25 85
+This person can install
+apps and manage other
+accounts, like
+archinstall's sudo user.
+=== wrap_1_1 71
+⚠
+s
+u
+p
+e
+r
+c
+a
+l
+i
+f
+r
+a
+g
+i
+l
+i
+s
+t
+i
+c
+e
+x
+p
+i
+a
+l
+i
+d
+o
+c
+i
+o
+u
+s
+=== wrap_1_4 46
+⚠
+supe
+rcal
+ifra
+gili
+stic
+expi
+alid
+ocio
+us
+=== wrap_1_7 42
+⚠
+superca
+lifragi
+listic
+expiali
+docious
+=== wrap_1_12 41
+⚠
+supercalifra
+gilistic
+expialidocio
+us
+=== wrap_1_25 39
+⚠ supercalifragilistic
+expialidocious
+=== wrap_2_1 44
+w
+o
+r
+d
+
+
+
+
+
+
+
+
+-with-dash a
+n
+d
+s
+p
+a
+c
+e
+s
+=== wrap_2_4 31
+word
+-wit
+h-
+dash
+and
+spac
+es  
+=== wrap_2_7 27
+word-
+with-
+dash
+and
+spaces
+=== wrap_2_12 28
+word-with-
+dash and
+spaces  
+=== wrap_2_25 27
+word-with-dash and
+spaces  
+=== wrap_3_1 50
+l
+i
+n
+e
+o
+n
+e
+l
+i
+n
+e
+t
+w
+o
+i
+s
+l
+o
+n
+g
+e
+r
+
+e
+n
+d
+=== wrap_3_4 33
+line
+one
+line
+two
+is
+long
+er
+
+end
+=== wrap_3_7 32
+line
+one
+line
+two is
+longer
+
+end
+=== wrap_3_12 32
+line one
+line two is
+longer
+
+end
+=== wrap_3_25 32
+line one
+line two is longer
+
+end
+=== wrap_4_1 42
+
+中
+文
+字
+符
+测
+试 m
+i
+x
+e
+d
+t
+e
+x
+t
+=== wrap_4_4 32
+中文
+字符
+测试
+mixe
+d
+text
+=== wrap_4_7 30
+中文字
+符测试
+mixed
+text
+=== wrap_4_12 29
+中文字符测试
+mixed text
+=== wrap_4_25 29
+中文字符测试 mixed text
+=== wrap_5_1 15
+t
+r
+a
+i
+l
+i
+n
+g
+=== wrap_5_4 9
+trai
+ling
+=== wrap_5_7 15
+trailin
+g      
+=== wrap_5_12 8
+trailing
+=== wrap_5_25 14
+trailing      

@@ -1,0 +1,119 @@
+# Font catalog for the installer's Fonts screen. Tab-separated, one family per line.
+#   family     fontconfig family name, as shipped in the package
+#   package    Void Linux binary package (main repository, not restricted)
+#   kinds      comma list of sans, serif, mono, script, emoji; the first one is
+#              the screen group, any of them allows that default (s/r/m)
+#   languages  comma list of locale prefixes whose choice pre-ticks the font:
+#              "ar" matches every ar_*, "zh_TW" only that locale; - for none
+#   suggested  sans, serif or mono if it is the starting default, keep if it
+#              only starts ticked, else -
+# Lines starting with # and empty lines are ignored.
+# family	package	kinds	languages	suggested
+
+# Sans
+Noto Sans	noto-fonts-ttf	sans	-	sans
+Inter	font-inter	sans	-	-
+Adwaita Sans	adwaita-fonts	sans	-	-
+Cantarell	cantarell-fonts	sans	-	-
+DejaVu Sans	dejavu-fonts-ttf	sans	-	-
+Liberation Sans	liberation-fonts-ttf	sans	-	-
+Roboto	fonts-roboto-ttf	sans	-	-
+Open Sans	ttf-opensans	sans	-	-
+Source Sans 3	font-source-sans-3	sans	-	-
+IBM Plex Sans	font-ibm-plex-ttf	sans	-	-
+Ubuntu	ttf-ubuntu-font-family	sans	-	-
+Fira Sans	font-fira-ttf	sans	-	-
+Atkinson Hyperlegible	font-atkinson-hyperlegible-ttf	sans	-	-
+Carlito	font-crosextra-carlito-ttf	sans	-	-
+
+# Serif
+Noto Serif	noto-fonts-ttf	serif	-	serif
+DejaVu Serif	dejavu-fonts-ttf	serif	-	-
+Liberation Serif	liberation-fonts-ttf	serif	-	-
+Source Serif Pro	font-adobe-source-serif-pro	serif	-	-
+IBM Plex Serif	font-ibm-plex-ttf	serif	-	-
+Linux Libertine	font-libertine-ttf	serif	-	-
+Gentium Plus	font-sil-gentium	serif	-	-
+Charis	font-sil-charis	serif	-	-
+Vollkorn	font-vollkorn-ttf	serif	-	-
+Caladea	font-crosextra-caladea-ttf	serif	-	-
+
+# Monospace
+Noto Sans Mono	noto-fonts-ttf	mono	-	mono
+Adwaita Mono	adwaita-fonts	mono	-	-
+DejaVu Sans Mono	dejavu-fonts-ttf	mono	-	-
+Liberation Mono	liberation-fonts-ttf	mono	-	-
+Fira Code	font-firacode	mono	-	-
+Fira Mono	font-fira-ttf	mono	-	-
+Hack	font-hack-ttf	mono	-	-
+Source Code Pro	font-adobe-source-code-pro	mono	-	-
+IBM Plex Mono	font-ibm-plex-ttf	mono	-	-
+Ubuntu Mono	ttf-ubuntu-font-family	mono	-	-
+Roboto Mono	fonts-roboto-ttf	mono	-	-
+Inconsolata	font-inconsolata-otf	mono	-	-
+
+# CJK / script
+Noto Sans CJK SC	noto-fonts-cjk-sans	script,sans	zh_CN,zh_SG	-
+Noto Sans CJK TC	noto-fonts-cjk-sans	script,sans	zh_TW	-
+Noto Sans CJK HK	noto-fonts-cjk-sans	script,sans	zh_HK,yue_HK	-
+Noto Sans CJK JP	noto-fonts-cjk-sans	script,sans	ja	-
+Noto Sans CJK KR	noto-fonts-cjk-sans	script,sans	ko	-
+Noto Serif CJK SC	noto-fonts-cjk-serif	script,serif	zh_CN,zh_SG	-
+Noto Serif CJK TC	noto-fonts-cjk-serif	script,serif	zh_TW	-
+Noto Serif CJK HK	noto-fonts-cjk-serif	script,serif	zh_HK,yue_HK	-
+Noto Serif CJK JP	noto-fonts-cjk-serif	script,serif	ja	-
+Noto Serif CJK KR	noto-fonts-cjk-serif	script,serif	ko	-
+Noto Sans Arabic	noto-fonts-ttf	script	ar,fa,ps,ug,ckb,ks,sd	-
+Noto Nastaliq Urdu	noto-fonts-ttf	script	ur,pa_PK	-
+Noto Sans Hebrew	noto-fonts-ttf	script	he,iw,yi	-
+Noto Sans Devanagari	noto-fonts-ttf	script	hi,mr,ne,sa,kok,mai,bho,doi,brx,anp,bhb,hne,mag,raj,the	-
+Noto Sans Bengali	noto-fonts-ttf	script	bn,as,mni	-
+Noto Sans Gurmukhi	noto-fonts-ttf	script	pa_IN	-
+Noto Sans Gujarati	noto-fonts-ttf	script	gu	-
+Noto Sans Oriya	noto-fonts-ttf	script	or	-
+Noto Sans Tamil	noto-fonts-ttf	script	ta	-
+Noto Sans Telugu	noto-fonts-ttf	script	te	-
+Noto Sans Kannada	noto-fonts-ttf	script	kn,tcy	-
+Noto Sans Malayalam	noto-fonts-ttf	script	ml	-
+Noto Sans Sinhala	noto-fonts-ttf	script	si	-
+Noto Sans Thai	noto-fonts-ttf	script	th	-
+Noto Sans Lao	noto-fonts-ttf	script	lo	-
+Noto Sans Khmer	noto-fonts-ttf	script	km	-
+Noto Sans Myanmar	noto-fonts-ttf	script	my,mnw,shn	-
+Noto Sans Ethiopic	noto-fonts-ttf	script	am,ti,byn,gez,tig,wal	-
+Noto Sans Georgian	noto-fonts-ttf	script	ka	-
+Noto Sans Armenian	noto-fonts-ttf	script	hy	-
+Noto Serif Tibetan	noto-fonts-ttf	script	bo,dz	-
+Noto Sans Thaana	noto-fonts-ttf	script	dv	-
+Noto Sans Ol Chiki	noto-fonts-ttf	script	sat	-
+Noto Sans Tifinagh	noto-fonts-ttf	script	ber,zgh,kab_MA	-
+Noto Sans Canadian Aboriginal	noto-fonts-ttf	script	iu,cr	-
+Noto Sans Cherokee	noto-fonts-ttf	script	chr	-
+Noto Sans Yi	noto-fonts-ttf	script	ii	-
+WenQuanYi Micro Hei	wqy-microhei	script	-	-
+IPAPGothic	ipafont-fonts-otf	script	-	-
+IPAPMincho	ipafont-fonts-otf	script	-	-
+NanumGothic	fonts-nanum-ttf	script	-	-
+NanumMyeongjo	fonts-nanum-ttf	script	-	-
+Amiri	amiri-font	script	-	-
+Scheherazade	font-sil-scheherazade	script	-	-
+Vazirmatn	font-vazirmatn	script	-	-
+David CLM	culmus	script	-	-
+Alef	font-alef	script	-	-
+SolaimanLipi	ekushey-fonts-ttf	script	-	-
+Manjari	font-manjari	script	-	-
+Loma	Fonts-TLWG	script	-	-
+Khmer OS	khmer-fonts-ttf	script	-	-
+Padauk	font-sil-padauk	script	-	-
+Abyssinica SIL	font-sil-abyssinica	script	-	-
+Nuosu SIL	font-sil-nuosu	script	-	-
+
+# Emoji / symbols
+Noto Color Emoji	noto-fonts-emoji	emoji	-	keep
+Twitter Color Emoji	twemoji	emoji	-	-
+Noto Sans Symbols	noto-fonts-ttf	emoji	-	-
+Noto Sans Symbols 2	noto-fonts-ttf	emoji	-	-
+Noto Sans Math	noto-fonts-ttf	emoji	-	-
+Noto Music	noto-fonts-ttf	emoji	-	-
+Symbols Nerd Font	nerd-fonts-symbols-ttf	emoji	-	-
+Font Awesome 6 Free	font-awesome6	emoji	-	-

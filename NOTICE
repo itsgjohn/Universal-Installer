@@ -1,0 +1,32 @@
+Void installer TUI
+
+This program is a fork of the installer front-end of Ryoku
+(https://github.com/Ryoku-dev/ryoku, directory installation/tui), together
+with a replacement for its translation package. Ryoku is the work of its
+authors and is licensed under the GNU General Public License v3.0.
+
+This fork was adapted for an image-based Void Linux system: the step list,
+branding, disk handling and backend contract were changed, and Ryoku's
+product name, community links and QR codes were removed.
+
+It is distributed under the same license. See LICENSE.
+
+The Zig version ports parts of these MIT-licensed libraries:
+
+- harmonica (github.com/charmbracelet/harmonica), Copyright (c) 2021
+  Charmbracelet, Inc.; its spring is based on code Copyright (c) 2008-2012
+  Ryan Juckett (zlib license). Ported in src/spring.zig.
+- fuzzy (github.com/sahilm/fuzzy), Copyright (c) 2017 Sahil Muthoo. Ported in
+  src/fuzzy.zig.
+
+src/style.zig reimplements the subset of lipgloss
+(github.com/charmbracelet/lipgloss, MIT, Copyright (c) 2021-2026
+Charmbracelet, Inc.) that the screens use, so that output matches it byte
+for byte.
+
+src/color.zig follows the colour profile detection of colorprofile
+(github.com/charmbracelet/colorprofile, MIT, Copyright (c) Charmbracelet,
+Inc.) and the palette conversion of x/ansi (github.com/charmbracelet/x,
+MIT, Copyright (c) Charmbracelet, Inc.).
+
+Their license texts are in licenses/.

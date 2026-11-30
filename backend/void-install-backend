@@ -1,0 +1,50 @@
+#!/bin/sh
+# void-install-backend: the install handoff behind the installer TUI.
+#
+#   void-install-backend                         run every hook in order
+#   void-install-backend probe alongside <disk>  report free space for alongside
+#   void-install-backend probe resize <disk>     report shrinkable partitions
+#
+# The install choices arrive as VOID_* environment variables (see ../README.md).
+# Output is a plain log; "@@STEP <id>" lines advance the TUI's progress panel,
+# and a non-zero exit shows its failure screen.
+#
+# Every stage is currently a placeholder: nothing here touches a disk.
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+
+if [ "${1:-}" = probe ]; then
+	case "${2:-}" in
+	alongside)
+		echo "verdict error"
+		echo "message The alongside probe is not implemented yet."
+		;;
+	resize) ;; # no "part" lines: nothing is offered for shrinking
+	*)
+		echo "unknown probe: ${2:-}" >&2
+		exit 2
+		;;
+	esac
+	exit 0
+fi
+
+if [ $# -ne 0 ]; then
+	echo "usage: ${0##*/} [probe alongside|resize <disk>]" >&2
+	exit 2
+fi
+
+for hook in "$here"/hooks/[0-9][0-9]-*.sh; do
+	[ -f "$hook" ] || {
+		echo "no hooks found in $here/hooks" >&2
+		exit 1
+	}
+	status=0
+	sh "$hook" || status=$?
+	if [ "$status" -ne 0 ]; then
+		echo "${hook##*/} failed with status $status" >&2
+		exit "$status"
+	fi
+done
+
+echo "@@DONE"
